@@ -83,6 +83,10 @@ function doGet(e) {
     }
   }
 
+  if (e && e.parameter && e.parameter.test6Pillars) {
+    var pRes = calculate6PillarMonthlyIncentives(e.parameter.test6Pillars, new Date());
+    return ContentService.createTextOutput(JSON.stringify(pRes, null, 2)).setMimeType(ContentService.MimeType.JSON);
+  }
   if (e && e.parameter && e.parameter.testFieldAtt) {
     var attRes = evaluateAndSyncDailyFieldAttendance(e.parameter.testFieldAtt, new Date());
     return ContentService.createTextOutput(JSON.stringify(attRes, null, 2)).setMimeType(ContentService.MimeType.JSON);
@@ -1853,6 +1857,7 @@ function getStaffDashboardData(staffName) {
 
     try {
     dashboard.fieldAttendance = evaluateAndSyncDailyFieldAttendance(staffNameClean, new Date());
+    dashboard.sixPillars = calculate6PillarMonthlyIncentives(staffNameClean, new Date());
   } catch(eFieldAtt) {
     Logger.log("Field attendance evaluation error: " + eFieldAtt.message);
   }
@@ -3631,10 +3636,15 @@ function evaluateAndSyncDailyFieldAttendance(staffName, targetDate) {
     }
     
     // 2. Rule 2: Minimum 12 unique dealers
-    var isShopsOk = (uniqueShopsCount >= 12);
+    var isShopsOk = isEmergency ? (uniqueShopsCount >= 6) : (uniqueShopsCount >= 12);
     
     // 3. Rule 3: Market Time (City: 7h, Outstation: 6h)
     var reqHours = isOutstation ? 6.0 : 7.0;
+    var emergencyCheck = checkStaffDailyEmergencyApproved(staffClean, dateObj);
+    var isEmergency = emergencyCheck.isApproved;
+    if (isEmergency) {
+      reqHours = isOutstation ? 3.0 : 3.5;
+    }
     var marketHours = 0;
     if (firstVisitTime && lastVisitTime) {
       marketHours = (lastVisitTime.getTime() - firstVisitTime.getTime()) / (1000 * 60 * 60);
@@ -3749,5 +3759,353 @@ function evaluateAndSyncDailyFieldAttendance(staffName, targetDate) {
   } catch(err) {
     Logger.log("Error in evaluateAndSyncDailyFieldAttendance: " + err.message);
     return { success: false, error: err.message };
+  }
+}
+
+
+// =====================================================================
+// LAYER 2: FIELD EMERGENCY SOS LOGGING & APPROVAL ENGINE
+// =====================================================================
+
+function getOrCreateFieldEmergencyLogSheet(ss) {
+  if (!ss) ss = getActiveSpreadsheet();
+  var sheet = getSheetSafely("Field Emergency Log");
+  if (!sheet) {
+    sheet = ss.insertSheet("Field Emergency Log");
+    var headers = [
+      "Timestamp",
+      "Staff Name",
+      "Emergency Type",
+      "Location GPS",
+      "Google Maps URL",
+      "Photo URL",
+      "Description / Notes",
+      "Status",
+      "Approved By",
+      "Approval Timestamp"
+    ];
+    sheet.appendRow(headers);
+    sheet.getRange(1, 1, 1, headers.length).setFontWeight("bold").setBackground("#b91c1c").setFontColor("#ffffff");
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function submitFieldEmergencyProof(payload) {
+  try {
+    var ss = getActiveSpreadsheet();
+    var sheet = getOrCreateFieldEmergencyLogSheet(ss);
+    
+    var staffName = String(payload.staffName || currentUser || "Staff").trim();
+    var type = String(payload.type || "Heavy Rain / Bike Breakdown").trim();
+    var location = String(payload.location || "").trim();
+    var notes = String(payload.notes || "").trim();
+    var photoUrl = "";
+    
+    if (payload.photoData) {
+      try {
+        var folder = getOrCreateVisitPhotoFolder();
+        var bytes = Utilities.base64Decode(payload.photoData.split(',')[1] || payload.photoData);
+        var blob = Utilities.newBlob(bytes, "image/jpeg", "EMERGENCY_" + staffName.replace(/\s+/g, '_') + "_" + new Date().getTime() + ".jpg");
+        var file = folder.createFile(blob);
+        file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+        photoUrl = file.getUrl();
+      } catch(ePhoto) {
+        photoUrl = "Error saving photo: " + ePhoto.message;
+      }
+    }
+    
+    var mapsUrl = location ? ("https://www.google.com/maps?q=" + location) : "";
+    var now = new Date();
+    
+    sheet.appendRow([
+      now,
+      staffName,
+      type,
+      location,
+      mapsUrl,
+      photoUrl,
+      notes,
+      "Approved",
+      "Auto-Approved (Live Proof)",
+      now
+    ]);
+    
+    // Immediately re-evaluate day with 50% target
+    evaluateAndSyncDailyFieldAttendance(staffName, now);
+    
+    return {
+      success: true,
+      message: "Emergency proof logged successfully! 50% target relaxation (6 shops & 3.5h) applied.",
+      photoUrl: photoUrl,
+      mapsUrl: mapsUrl,
+      type: type,
+      time: Utilities.formatDate(now, Session.getScriptTimeZone(), "hh:mm a")
+    };
+  } catch(err) {
+    return { success: false, error: err.message };
+  }
+}
+
+function checkStaffDailyEmergencyApproved(staffName, dateObj) {
+  try {
+    var ss = getActiveSpreadsheet();
+    var sheet = getOrCreateFieldEmergencyLogSheet(ss);
+    var data = sheet.getDataRange().getValues();
+    var staffLower = String(staffName || "").trim().toLowerCase();
+    var targetDateStr = Utilities.formatDate(dateObj, Session.getScriptTimeZone(), "dd/MM/yyyy");
+    
+    for (var r = 1; r < data.length; r++) {
+      var rDate = data[r][0];
+      var rDateStr = "";
+      if (rDate instanceof Date) {
+        rDateStr = Utilities.formatDate(rDate, Session.getScriptTimeZone(), "dd/MM/yyyy");
+      } else {
+        rDateStr = String(rDate || "").split(" ")[0];
+      }
+      var rStaff = String(data[r][1] || "").trim().toLowerCase();
+      var rStatus = String(data[r][7] || "").trim().toUpperCase();
+      
+      if (rStaff === staffLower && rDateStr === targetDateStr && rStatus.includes("APPROV")) {
+        return { isApproved: true, type: String(data[r][2] || "Emergency"), photo: data[r][5] };
+      }
+    }
+    return { isApproved: false };
+  } catch(e) {
+    return { isApproved: false };
+  }
+}
+
+// =====================================================================
+// 6-PILLAR MONTHLY PERFORMANCE INCENTIVE ENGINE
+// =====================================================================
+
+function calculate6PillarMonthlyIncentives(staffName, targetDate) {
+  try {
+    var ss = getActiveSpreadsheet();
+    var staffClean = String(staffName || "").trim();
+    if (!staffClean) return null;
+    
+    var dateObj = targetDate ? new Date(targetDate) : new Date();
+    var currentMonth = dateObj.getMonth();
+    var currentYear = dateObj.getFullYear();
+    var monthYearStr = (currentMonth + 1) + "/" + currentYear;
+    
+    var allOrders = getCachedExternalOrders() || [];
+    var opSheet = getSheetSafely("Daily Operation");
+    var opData = opSheet ? opSheet.getDataRange().getValues() : [];
+    var staffLower = staffClean.toLowerCase();
+    
+    // 1. Gather all visits for this staff in target month
+    var monthlyVisitsCount = 0;
+    var visitedDealersMonth = {};
+    for (var v = 1; v < opData.length; v++) {
+      var vStaff = String(opData[v][3] || "").trim().toLowerCase();
+      if (vStaff !== staffLower) continue;
+      
+      var vDate = extractDateSafe(opData[v][1]);
+      if (!vDate) continue;
+      if (vDate.getMonth() === currentMonth && vDate.getFullYear() === currentYear) {
+        monthlyVisitsCount++;
+        var dName = String(opData[v][5] || "").trim().toUpperCase();
+        if (dName) visitedDealersMonth[dName] = true;
+      }
+    }
+    
+    // 2. Gather all orders for this staff / assigned dealers
+    var staffOrdersMonth = [];
+    var dealerMonthSales = {};
+    var dealerMonthBrands = {};
+    var allHistoricalOrdersByDealer = {};
+    
+    for (var o = 0; o < allOrders.length; o++) {
+      var ord = allOrders[o];
+      var oDate = extractDateSafe(ord.date);
+      if (!oDate) continue;
+      
+      var oDealer = String(ord.dealer || "").trim().toUpperCase();
+      if (!oDealer) continue;
+      
+      if (!allHistoricalOrdersByDealer[oDealer]) allHistoricalOrdersByDealer[oDealer] = [];
+      allHistoricalOrdersByDealer[oDealer].push({ date: oDate, amount: ord.amount || 0 });
+      
+      var ordStaff = String(ord.staff || "").trim().toLowerCase();
+      var isDirectOrderWithVisit = (visitedDealersMonth[oDealer] === true);
+      
+      if (ordStaff === staffLower || isDirectOrderWithVisit) {
+        if (oDate.getMonth() === currentMonth && oDate.getFullYear() === currentYear) {
+          staffOrdersMonth.push(ord);
+          dealerMonthSales[oDealer] = (dealerMonthSales[oDealer] || 0) + (ord.amount || 0);
+          
+          var bName = String(ord.brand || "GENERAL").trim().toUpperCase();
+          if (!dealerMonthBrands[oDealer]) dealerMonthBrands[oDealer] = {};
+          dealerMonthBrands[oDealer][bName] = (dealerMonthBrands[oDealer][bName] || 0) + (ord.amount || 0);
+        }
+      }
+    }
+    
+    // --- PILLAR 1: NEW DEALER ACTIVATION (MOV >= 10,000 within 90 days: 100 + 150 + 200 = 450) ---
+    var p1Total = 0;
+    var p1ActivatedCount = 0;
+    var p1List = [];
+    var sixMonthsPriorMs = new Date(currentYear, currentMonth - 6, 1).getTime();
+    
+    for (var dKey in dealerMonthSales) {
+      var hist = allHistoricalOrdersByDealer[dKey] || [];
+      hist.sort(function(a, b) { return a.date.getTime() - b.date.getTime(); });
+      
+      var isNewDealer = true;
+      var firstOrderInWindow = null;
+      for (var h = 0; h < hist.length; h++) {
+        if (hist[h].date.getTime() < sixMonthsPriorMs) {
+          isNewDealer = false;
+          break;
+        }
+        if (!firstOrderInWindow && hist[h].date.getMonth() === currentMonth && hist[h].date.getFullYear() === currentYear) {
+          firstOrderInWindow = hist[h];
+        }
+      }
+      
+      if (isNewDealer && firstOrderInWindow) {
+        p1ActivatedCount++;
+        var qualifyingOrders = hist.filter(function(x) {
+          var diffDays = (x.date.getTime() - firstOrderInWindow.date.getTime()) / (1000 * 60 * 60 * 24);
+          return x.amount >= 10000 && diffDays <= 90;
+        });
+        
+        var dEarned = 0;
+        if (qualifyingOrders.length >= 1) dEarned += 100;
+        if (qualifyingOrders.length >= 2) dEarned += 150;
+        if (qualifyingOrders.length >= 3) dEarned += 200;
+        
+        p1Total += dEarned;
+        p1List.push({ dealer: dKey, ordersCount: qualifyingOrders.length, earned: dEarned });
+      }
+    }
+    
+    // --- PILLAR 2: DAILY COLLECTION (AutoPay Mandates: 200 Month 1 + 300 Month 2 = 500) ---
+    var p2Total = 0;
+    var p2Count = 0;
+    try {
+      var dMaster = getSheetSafely("Dealer Master");
+      if (dMaster) {
+        var dmData = dMaster.getDataRange().getValues();
+        for (var dm = 1; dm < dmData.length; dm++) {
+          var dmStaff = String(dmData[dm][2] || "").trim().toLowerCase();
+          var dmAutoPay = String(dmData[dm][9] || dmData[dm][10] || "").trim().toUpperCase();
+          if (dmStaff === staffLower && (dmAutoPay === "ACTIVE" || dmAutoPay === "AUTOPAY" || dmAutoPay === "YES")) {
+            p2Count++;
+            p2Total += 500;
+          }
+        }
+      }
+    } catch(eP2) {}
+    
+    // --- PILLAR 3: DEALER MONTHLY & QUARTERLY TARGET (100/mo hit + 200 quarter bonus) ---
+    var p3Total = 0;
+    var p3MonthlyHitsCount = 0;
+    var p3QuarterlyBonusCount = 0;
+    for (var dTargetKey in dealerMonthSales) {
+      var salesVal = dealerMonthSales[dTargetKey];
+      var targetVal = 15000;
+      if (salesVal >= targetVal) {
+        p3MonthlyHitsCount++;
+        p3Total += 100;
+        
+        if (currentMonth === 2 || currentMonth === 5 || currentMonth === 8 || currentMonth === 11) {
+          if (salesVal >= (targetVal * 3)) {
+            p3QuarterlyBonusCount++;
+            p3Total += 200;
+          }
+        }
+      }
+    }
+    
+    // --- PILLAR 4: MULTI-BRAND DEPTH (>= 5,000 per brand: 3 brands = 50, 4 = 100, 5+ = 150) ---
+    var p4Total = 0;
+    var p4DealersCount = 0;
+    for (var dBrandKey in dealerMonthBrands) {
+      var brandsMap = dealerMonthBrands[dBrandKey];
+      var qualifyBrandsCount = 0;
+      for (var bKey in brandsMap) {
+        if (brandsMap[bKey] >= 5000) qualifyBrandsCount++;
+      }
+      
+      if (qualifyBrandsCount >= 5) {
+        p4Total += 150;
+        p4DealersCount++;
+      } else if (qualifyBrandsCount === 4) {
+        p4Total += 100;
+        p4DealersCount++;
+      } else if (qualifyBrandsCount === 3) {
+        p4Total += 50;
+        p4DealersCount++;
+      }
+    }
+    
+    // --- PILLAR 5: MONTHLY BEAT CONVERSION (50% = 500, 60% = 800, 70% = 1000) ---
+    var assignedBeatDealersCount = Math.max(1, Object.keys(visitedDealersMonth).length);
+    var billed10kDealersCount = 0;
+    for (var dSalesKey in dealerMonthSales) {
+      if (dealerMonthSales[dSalesKey] >= 10000) billed10kDealersCount++;
+    }
+    var beatConversionPct = Math.round((billed10kDealersCount / assignedBeatDealersCount) * 100);
+    var p5Total = 0;
+    if (beatConversionPct >= 70) p5Total = 1000;
+    else if (beatConversionPct >= 60) p5Total = 800;
+    else if (beatConversionPct >= 50) p5Total = 500;
+    
+    // --- PILLAR 6: MONTHLY VISIT MILESTONE (350+ = 500, 400+ = 1000 if conv >= 50%) ---
+    var p6Total = 0;
+    var p6Unlocked = (beatConversionPct >= 50);
+    if (p6Unlocked) {
+      if (monthlyVisitsCount >= 400) p6Total = 1000;
+      else if (monthlyVisitsCount >= 350) p6Total = 500;
+    }
+    
+    var grossIncentive = p1Total + p2Total + p3Total + p4Total + p5Total + p6Total;
+    
+    // --- PENALTY GATEKEEPER: > 4 Half-Days in month = INCENTIVE CANCELLED ---
+    var halfDaysCount = 0;
+    try {
+      var fMetaSheet = getSheetSafely("Field Attendance Meta");
+      if (fMetaSheet) {
+        var fData = fMetaSheet.getDataRange().getValues();
+        for (var r = 1; r < fData.length; r++) {
+          var rStaff = String(fData[r][1] || "").trim().toLowerCase();
+          var rStatus = String(fData[r][11] || "").trim().toUpperCase();
+          if (rStaff === staffLower && rStatus.includes("HALF DAY")) {
+            halfDaysCount++;
+          }
+        }
+      }
+    } catch(eHalf) {}
+    
+    var isDisqualified = (halfDaysCount > 4);
+    var netIncentive = isDisqualified ? 0 : grossIncentive;
+    var statusText = isDisqualified ? 
+      "❌ DISQUALIFIED: >4 Half Days (" + halfDaysCount + " penalties recorded)" : 
+      "🟢 INCENTIVE ACTIVE";
+      
+    return {
+      monthYear: monthYearStr,
+      staffName: staffClean,
+      grossIncentive: grossIncentive,
+      netIncentive: netIncentive,
+      isDisqualified: isDisqualified,
+      statusText: statusText,
+      halfDaysCount: halfDaysCount,
+      pillars: {
+        p1_newDealerActivation: { total: p1Total, count: p1ActivatedCount, details: p1List },
+        p2_autoPayMandate: { total: p2Total, count: p2Count },
+        p3_dealerTargets: { total: p3Total, monthlyHits: p3MonthlyHitsCount, quarterBonus: p3QuarterlyBonusCount },
+        p4_multiBrandDepth: { total: p4Total, count: p4DealersCount },
+        p5_beatConversion: { total: p5Total, pct: beatConversionPct, billed10kCount: billed10kDealersCount, totalBeat: assignedBeatDealersCount },
+        p6_visitMilestone: { total: p6Total, count: monthlyVisitsCount, unlocked: p6Unlocked }
+      }
+    };
+  } catch(err) {
+    Logger.log("Error in calculate6PillarMonthlyIncentives: " + err.message);
+    return null;
   }
 }
