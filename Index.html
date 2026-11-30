@@ -896,7 +896,13 @@ window.loadAreasInBackground = function() {
                 <span id="hudBufferText"><i class="bi bi-lightning-charge-fill text-warning"></i> Buffers: <b>3 / 3</b></span>
                 <span id="hudLastVisitText">Last Punch: --:--</span>
               </div>
+              <!-- LAYER 2: FIELD EMERGENCY TRIGGER BUTTON -->
+              <button type="button" class="btn btn-outline-danger btn-sm w-100 fw-bold mt-2.5 py-1.5 shadow-xs d-flex align-items-center justify-content-center gap-2" style="border-radius: 8px; font-size: 11px; background: rgba(220,53,69,0.1); border-color: rgba(220,53,69,0.4);" onclick="openFieldEmergencyModal()">
+                <i class="bi bi-shield-exclamation text-danger fs-6"></i>
+                <span class="text-white">🚨 Report Field Emergency (Rain / Bike Breakdown / Bandh)</span>
+              </button>
             </div>
+
 
 
             <div id="incentiveLoader" class="text-center p-4 text-muted">
@@ -921,7 +927,91 @@ window.loadAreasInBackground = function() {
                     </span>
                   </div>
 
-                  <!-- Period Filter Tabs -->
+                  
+              <!-- ============================================== -->
+              <!-- 6-PILLAR MONTHLY PERFORMANCE INCENTIVE ENGINE  -->
+              <!-- ============================================== -->
+              <div id="sixPillarIncentiveCard" class="card mb-3 border-0 shadow-sm" style="border-radius: 12px; background: #ffffff; border: 1px solid #e2e8f0;">
+                <div class="card-body p-3">
+                  <div class="d-flex justify-content-between align-items-center mb-2">
+                    <div>
+                      <h6 class="fw-bold text-dark mb-0" style="font-size: 14px;">
+                        <i class="bi bi-trophy-fill text-warning me-1"></i> Monthly Performance Incentives
+                      </h6>
+                      <div class="text-muted" style="font-size: 11px;">Turnover nahi, execution aur retailer health par based</div>
+                    </div>
+                    <div id="sixPillarStatusBadge" class="badge bg-success" style="font-size: 11px;">🟢 Active</div>
+                  </div>
+
+                  <!-- Total Incentive Display -->
+                  <div class="p-2.5 rounded mb-3 text-center" style="background: linear-gradient(135deg, #1e293b, #0f172a); color: #fff; border-radius: 10px;">
+                    <div class="text-white-50" style="font-size: 11px;">TOTAL EARNED THIS MONTH</div>
+                    <div class="fw-bold fs-3 text-warning my-1" id="sixPillarTotalVal">₹0</div>
+                    <div class="text-white-50" style="font-size: 10.5px;" id="sixPillarHalfDaysText">Half-Day Penalties: 0 / 4 (Safe ✅)</div>
+                  </div>
+
+                  <!-- 6 Pillar Grid -->
+                  <div class="row g-2 text-dark" style="font-size: 11px;">
+                    
+                    <!-- 1. New Dealer Activation -->
+                    <div class="col-6">
+                      <div class="p-2 rounded border h-100" style="background: #f8fafc;">
+                        <div class="fw-bold text-primary"><i class="bi bi-person-plus-fill"></i> 1. New Activation</div>
+                        <div class="fw-bold fs-6 mt-1" id="p1Val">₹0</div>
+                        <div class="text-muted" style="font-size: 10px;" id="p1Sub">0 Dealers (Max ₹450/ea)</div>
+                      </div>
+                    </div>
+
+                    <!-- 2. AutoPay Collection -->
+                    <div class="col-6">
+                      <div class="p-2 rounded border h-100" style="background: #f8fafc;">
+                        <div class="fw-bold text-success"><i class="bi bi-wallet2"></i> 2. AutoPay Mandates</div>
+                        <div class="fw-bold fs-6 mt-1" id="p2Val">₹0</div>
+                        <div class="text-muted" style="font-size: 10px;" id="p2Sub">0 Mandates (Max ₹500/ea)</div>
+                      </div>
+                    </div>
+
+                    <!-- 3. Dealer Targets -->
+                    <div class="col-6">
+                      <div class="p-2 rounded border h-100" style="background: #f8fafc;">
+                        <div class="fw-bold text-danger"><i class="bi bi-bullseye"></i> 3. Dealer Targets</div>
+                        <div class="fw-bold fs-6 mt-1" id="p3Val">₹0</div>
+                        <div class="text-muted" style="font-size: 10px;" id="p3Sub">0 Monthly Hits (₹100/ea)</div>
+                      </div>
+                    </div>
+
+                    <!-- 4. Multi-Brand Depth -->
+                    <div class="col-6">
+                      <div class="p-2 rounded border h-100" style="background: #f8fafc;">
+                        <div class="fw-bold" style="color: #6f42c1;"><i class="bi bi-boxes"></i> 4. Brand Depth</div>
+                        <div class="fw-bold fs-6 mt-1" id="p4Val" style="color: #6f42c1;">₹0</div>
+                        <div class="text-muted" style="font-size: 10px;" id="p4Sub">0 Multi-Brand Stores</div>
+                      </div>
+                    </div>
+
+                    <!-- 5. Beat Conversion -->
+                    <div class="col-6">
+                      <div class="p-2 rounded border h-100" style="background: #f8fafc;">
+                        <div class="fw-bold text-info"><i class="bi bi-pie-chart-fill"></i> 5. Beat Conversion</div>
+                        <div class="fw-bold fs-6 mt-1" id="p5Val">₹0</div>
+                        <div class="text-muted" style="font-size: 10px;" id="p5Sub">0% (50%=₹500, 60%=₹800, 70%=₹1k)</div>
+                      </div>
+                    </div>
+
+                    <!-- 6. Monthly Visits Milestone -->
+                    <div class="col-6">
+                      <div class="p-2 rounded border h-100" style="background: #f8fafc;">
+                        <div class="fw-bold text-warning-emphasis"><i class="bi bi-geo-fill text-warning"></i> 6. Visit Milestone</div>
+                        <div class="fw-bold fs-6 mt-1" id="p6Val">₹0</div>
+                        <div class="text-muted" style="font-size: 10px;" id="p6Sub">0 / 350+ Visits (Req: Conv ≥50%)</div>
+                      </div>
+                    </div>
+
+                  </div>
+                </div>
+              </div>
+
+<!-- Period Filter Tabs -->
                   <div class="d-flex overflow-auto text-nowrap pb-1 mb-3" id="kpiPeriodTabs" style="gap: 6px; -webkit-overflow-scrolling: touch;">
                     <button type="button" class="btn btn-sm btn-primary fw-bold px-3" onclick="switchKpiPeriod('today', this)">Today</button>
                     <button type="button" class="btn btn-sm btn-outline-secondary fw-semibold px-3" onclick="switchKpiPeriod('yesterday', this)">Yesterday</button>
@@ -2101,7 +2191,151 @@ function switchKpiPeriod(periodKey, btn) {
 }
 
 function renderKpiDashboard(periodKey) {
+  if (globalDashboardData && globalDashboardData.sixPillars) {
+    try { render6PillarIncentives(globalDashboardData.sixPillars); } catch(ePillar) {}
+  }
   if (globalDashboardData && globalDashboardData.fieldAttendance) {
+
+function openFieldEmergencyModal() {
+  var modalEl = document.getElementById('fieldEmergencyModal');
+  if (modalEl) {
+    var modal = new bootstrap.Modal(modalEl);
+    modal.show();
+    fetchEmergencyGps();
+  }
+}
+
+function fetchEmergencyGps() {
+  var input = document.getElementById('emergencyGpsVal');
+  if (!input) return;
+  input.value = "Fetching GPS...";
+  if (navigator.geolocation) {
+    navigator.geolocation.getCurrentPosition(function(pos) {
+      input.value = pos.coords.latitude.toFixed(5) + "," + pos.coords.longitude.toFixed(5);
+    }, function() {
+      input.value = "GPS Permission required";
+    }, { enableHighAccuracy: true, timeout: 10000 });
+  }
+}
+
+function previewEmergencyPhoto(fileInput) {
+  if (fileInput.files && fileInput.files[0]) {
+    var reader = new FileReader();
+    reader.onload = function(e) {
+      document.getElementById('emergencyPhotoPreview').src = e.target.result;
+      document.getElementById('emergencyPhotoPreviewBox').style.display = 'block';
+    };
+    reader.readAsDataURL(fileInput.files[0]);
+  }
+}
+
+function submitFieldEmergency() {
+  var type = document.getElementById('emergencyType').value;
+  var loc = document.getElementById('emergencyGpsVal').value;
+  var notes = document.getElementById('emergencyNotes').value;
+  var photoPreview = document.getElementById('emergencyPhotoPreview');
+  var photoData = photoPreview ? photoPreview.src : "";
+  var staff = currentUser || "Staff";
+  
+  if (!photoData || !photoData.startsWith('data:image')) {
+    alert("Live photo proof mandatory hai! Kripya camera se photo click karein.");
+    return;
+  }
+  
+  var btn = document.getElementById('btnSubmitEmergency');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Submitting Proof...';
+  
+  var payload = {
+    staffName: staff,
+    type: type,
+    location: loc,
+    notes: notes,
+    photoData: photoData
+  };
+  
+  google.script.run
+    .withSuccessHandler(function(res) {
+      btn.disabled = false;
+      btn.innerHTML = '<i class="bi bi-send-check-fill"></i> Submit Live Proof & Open WhatsApp Alert';
+      
+      if (res && res.success) {
+        alert("✅ Emergency proof logged! 50% target relaxation (6 shops & 3.5h) applied.");
+        
+        var waMsg = "🚨 *FIELD EMERGENCY REPORT - LIVE PROOF* 🚨%0A%0A" +
+          "👤 *Staff:* " + encodeURIComponent(staff) + "%0A" +
+          "⚠️ *Problem:* " + encodeURIComponent(type) + "%0A" +
+          "📍 *Location:* " + encodeURIComponent(res.mapsUrl || loc) + "%0A" +
+          "📝 *Notes:* " + encodeURIComponent(notes || "None") + "%0A" +
+          "⏰ *Time:* " + encodeURIComponent(res.time) + "%0A%0A" +
+          "_(50% Field Work target applied for today after live photo proof)_";
+          
+        window.open("https://api.whatsapp.com/send?text=" + waMsg, "_blank");
+        
+        var modalEl = document.getElementById('fieldEmergencyModal');
+        var modal = bootstrap.Modal.getInstance(modalEl);
+        if (modal) modal.hide();
+        
+        loadStaffDashboard(staff);
+      } else {
+        alert("Error: " + (res.error || "Failed to submit emergency"));
+      }
+    })
+    .withFailureHandler(function(err) {
+      btn.disabled = false;
+      btn.innerHTML = '<i class="bi bi-send-check-fill"></i> Submit Live Proof & Open WhatsApp Alert';
+      alert("Submission error: " + err.message);
+    })
+    .submitFieldEmergencyProof(payload);
+}
+
+function render6PillarIncentives(sp) {
+  if (!sp) return;
+  var totalValEl = document.getElementById('sixPillarTotalVal');
+  var badgeEl = document.getElementById('sixPillarStatusBadge');
+  var halfDaysEl = document.getElementById('sixPillarHalfDaysText');
+  
+  if (totalValEl) totalValEl.innerText = '₹' + Math.round(sp.netIncentive || 0).toLocaleString('en-IN');
+  if (halfDaysEl) {
+    halfDaysEl.innerText = 'Half-Day Penalties: ' + (sp.halfDaysCount || 0) + ' / 4 ' + (sp.isDisqualified ? '(Disqualified ❌)' : '(Safe ✅)');
+  }
+  if (badgeEl) {
+    if (sp.isDisqualified) {
+      badgeEl.className = 'badge bg-danger';
+      badgeEl.innerText = '🔴 CANCELLED (>4 Half Days)';
+    } else {
+      badgeEl.className = 'badge bg-success';
+      badgeEl.innerText = '🟢 Active';
+    }
+  }
+
+  var p = sp.pillars || {};
+  if (p.p1_newDealerActivation && document.getElementById('p1Val')) {
+    document.getElementById('p1Val').innerText = '₹' + Math.round(p.p1_newDealerActivation.total || 0).toLocaleString('en-IN');
+    document.getElementById('p1Sub').innerText = (p.p1_newDealerActivation.count || 0) + ' Dealers (Max ₹450/ea)';
+  }
+  if (p.p2_autoPayMandate && document.getElementById('p2Val')) {
+    document.getElementById('p2Val').innerText = '₹' + Math.round(p.p2_autoPayMandate.total || 0).toLocaleString('en-IN');
+    document.getElementById('p2Sub').innerText = (p.p2_autoPayMandate.count || 0) + ' Mandates (Max ₹500/ea)';
+  }
+  if (p.p3_dealerTargets && document.getElementById('p3Val')) {
+    document.getElementById('p3Val').innerText = '₹' + Math.round(p.p3_dealerTargets.total || 0).toLocaleString('en-IN');
+    document.getElementById('p3Sub').innerText = (p.p3_dealerTargets.monthlyHits || 0) + ' Monthly / ' + (p.p3_dealerTargets.quarterBonus || 0) + ' Qtr Hits';
+  }
+  if (p.p4_multiBrandDepth && document.getElementById('p4Val')) {
+    document.getElementById('p4Val').innerText = '₹' + Math.round(p.p4_multiBrandDepth.total || 0).toLocaleString('en-IN');
+    document.getElementById('p4Sub').innerText = (p.p4_multiBrandDepth.count || 0) + ' Multi-Brand Stores';
+  }
+  if (p.p5_beatConversion && document.getElementById('p5Val')) {
+    document.getElementById('p5Val').innerText = '₹' + Math.round(p.p5_beatConversion.total || 0).toLocaleString('en-IN');
+    document.getElementById('p5Sub').innerText = (p.p5_beatConversion.pct || 0) + '% Active (Billed ₹10k+)';
+  }
+  if (p.p6_visitMilestone && document.getElementById('p6Val')) {
+    document.getElementById('p6Val').innerText = '₹' + Math.round(p.p6_visitMilestone.total || 0).toLocaleString('en-IN');
+    document.getElementById('p6Sub').innerText = (p.p6_visitMilestone.count || 0) + ' / 350+ Visits ' + (p.p6_visitMilestone.unlocked ? '(Unlocked ✅)' : '(Locked 🔒)');
+  }
+}
+
     try { updateFieldAttendanceHud(globalDashboardData.fieldAttendance); } catch(eHud) {}
   }
 
@@ -4784,6 +5018,61 @@ window.computeRouteCoverageHelper = computeRouteCoverageHelper;
       <div class="modal-footer p-2.5 bg-light border-0">
         <button type="button" class="btn btn-dark w-100 py-2 fw-bold" style="border-radius: 10px;" data-bs-dismiss="modal">
           OK / Samajh Gaya
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+<!-- ============================================== -->
+<!-- FIELD EMERGENCY MODAL (LAYER 2 PROTECTION)     -->
+<!-- ============================================== -->
+<div class="modal fade" id="fieldEmergencyModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow-lg" style="border-radius: 16px;">
+      <div class="modal-header bg-danger text-white py-2.5 px-3">
+        <h5 class="modal-title fw-bold fs-6 mb-0"><i class="bi bi-shield-exclamation"></i> Layer 2: Field Emergency Report</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body p-3">
+        <div class="alert alert-warning py-2 small mb-3 border-warning shadow-sm" style="font-size: 11px;">
+          ⚠️ <b>Emergency Rule:</b> Tez baarish, bike breakdown ya local bandh par USI WAQT live photo aur location submit karein. Approval ke baad <b>50% visits (6 shops) & 50% time (3.5h)</b> par bhi Full Day count hoga.
+        </div>
+
+        <div class="mb-2.5">
+          <label class="form-label small fw-bold mb-1">1. Emergency Problem Type *</label>
+          <select id="emergencyType" class="form-select form-select-sm fw-semibold">
+            <option value="🌧️ Tez Baarish / Heavy Rain">🌧️ Tez Baarish / Heavy Rain</option>
+            <option value="🛵 Bike Breakdown / Puncture">🛵 Bike Breakdown / Puncture</option>
+            <option value="🔒 Local Market Bandh / Strike">🔒 Local Market Bandh / Strike</option>
+            <option value="🚨 Other Urgent Emergency">🚨 Other Urgent Emergency</option>
+          </select>
+        </div>
+
+        <div class="mb-2.5">
+          <label class="form-label small fw-bold mb-1">2. Mandatory Live Photo *</label>
+          <input type="file" id="emergencyCameraInput" accept="image/*" capture="environment" class="form-control form-control-sm" onchange="previewEmergencyPhoto(this)">
+          <div id="emergencyPhotoPreviewBox" class="mt-2 text-center" style="display:none;">
+            <img id="emergencyPhotoPreview" class="img-thumbnail" style="max-height: 140px;" />
+          </div>
+        </div>
+
+        <div class="mb-2.5">
+          <label class="form-label small fw-bold mb-1">3. Live GPS Location *</label>
+          <div class="input-group input-group-sm">
+            <input type="text" id="emergencyGpsVal" class="form-control" placeholder="Fetching GPS..." readonly>
+            <button type="button" class="btn btn-primary" onclick="fetchEmergencyGps()"><i class="bi bi-geo-alt"></i> Refresh GPS</button>
+          </div>
+        </div>
+
+        <div class="mb-3">
+          <label class="form-label small fw-bold mb-1">4. Remarks / Short Notes</label>
+          <textarea id="emergencyNotes" class="form-control form-control-sm" rows="2" placeholder="e.g. Nagar-Pune road par bike puncture hui hai, shop bandh hai..."></textarea>
+        </div>
+
+        <button type="button" id="btnSubmitEmergency" class="btn btn-danger w-100 py-2.5 fw-bold shadow-sm" onclick="submitFieldEmergency()">
+          <i class="bi bi-send-check-fill"></i> Submit Live Proof & Open WhatsApp Alert
         </button>
       </div>
     </div>
