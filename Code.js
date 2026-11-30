@@ -2922,7 +2922,7 @@ function generateMorningBriefing(areaName) {
   var wtdPct = Math.round((wtdSales / wtdTarget) * 100);
 
   report += "🎯 *TARGET vs ACHIEVEMENT*" + nl;
-  report += "• *MTD (Is Mahine):* ₹" + (mtdSales/100000).toFixed(2) + "L / ���10L (" + targetPct + "%)" + nl;
+  report += "• *MTD (Is Mahine):* ₹" + (mtdSales/100000).toFixed(2) + "L / ����10L (" + targetPct + "%)" + nl;
   report += "• *WTD (Is Hafte):* ₹" + (wtdSales/100000).toFixed(2) + "L / ₹2.5L (" + wtdPct + "%)" + nl + nl;
   
   report += "📊 *BRAND TARGETS (MTD)*" + nl;
@@ -3540,8 +3540,11 @@ function getStaffMonthlyGraceBufferCount(staffName, monthYearStr) {
     var staffLower = String(staffName || "").trim().toLowerCase();
     
     // Default 3 buffers per month
+    var policyEffectiveDate = new Date(2026, 11, 1, 0, 0, 0, 0);
     for (var r = 1; r < data.length; r++) {
       var rDate = data[r][0];
+      var rDateObj = (rDate instanceof Date) ? rDate : extractDateSafe(rDate);
+      if (!rDateObj || rDateObj.getTime() < policyEffectiveDate.getTime()) continue;
       var rStaff = String(data[r][1] || "").trim().toLowerCase();
       var rBufferUsed = String(data[r][12] || "").trim().toUpperCase();
       
@@ -3660,6 +3663,10 @@ function evaluateAndSyncDailyFieldAttendance(staffName, targetDate) {
     }
     var isGapOk = (dayVisits.length <= 1) || (maxGapMinutes <= 90);
     
+    // Policy effective date: 01/12/2026 (December 1, 2026)
+    var policyEffectiveDate = new Date(2026, 11, 1, 0, 0, 0, 0); // Month 11 is December
+    var isPolicyActive = (dateObj.getTime() >= policyEffectiveDate.getTime());
+    
     // Remaining buffers for month
     var buffersLeft = getStaffMonthlyGraceBufferCount(staffClean, monthYearStr);
     
@@ -3671,13 +3678,18 @@ function evaluateAndSyncDailyFieldAttendance(staffName, targetDate) {
     if (dayVisits.length === 0) {
       finalStatus = "Absent";
       remarks = "No visits punched in Market App";
+    } else if (!isPolicyActive) {
+      // PRIOR TO 01/12/2026: No penalty, buffers remain intact
+      finalStatus = "Full Day";
+      bufferUsed = false;
+      remarks = "Full Day (Naya Attendance & Performance Niyam 01/12/2026 se shuru hoga)";
     } else if (allRulesPassed) {
       finalStatus = "Full Day";
       remarks = "All 4 Market Rules Satisfied (12+ shops, 7h/6h, 11:30 check-in, gap <= 90m)";
     } else {
       var failureReasons = [];
       if (!isFirstVisitOk) failureReasons.push("1st Visit after 11:30 AM (" + firstVisitStr + ")");
-      if (!isShopsOk) failureReasons.push("Only " + uniqueShopsCount + "/12 unique shops visited");
+      if (!isShopsOk) failureReasons.push("Only " + uniqueShopsCount + (isEmergency ? "/6" : "/12") + " unique shops visited");
       if (!isMarketHoursOk) failureReasons.push("Market Time " + marketHours.toFixed(1) + "h < " + reqHours + "h target");
       if (!isGapOk) failureReasons.push("Max idle gap " + maxGapMinutes + "m > 90m allowed");
       
@@ -3740,6 +3752,8 @@ function evaluateAndSyncDailyFieldAttendance(staffName, targetDate) {
       success: true,
       staffName: staffClean,
       date: targetDateStr,
+      isPolicyActive: isPolicyActive,
+      policyEffectiveDate: "01/12/2026",
       firstVisitTime: firstVisitStr,
       lastVisitTime: lastVisitStr,
       uniqueShopsCount: uniqueShopsCount,
@@ -3891,6 +3905,30 @@ function calculate6PillarMonthlyIncentives(staffName, targetDate) {
     var currentYear = dateObj.getFullYear();
     var monthYearStr = (currentMonth + 1) + "/" + currentYear;
     
+    // Policy effective cycle starts December 2026 (01/12/2026)
+    var isPolicyMonth = (currentYear > 2026 || (currentYear === 2026 && currentMonth >= 11));
+    if (!isPolicyMonth) {
+      return {
+        monthYear: monthYearStr,
+        staffName: staffClean,
+        isPolicyActive: false,
+        policyEffectiveDate: "01/12/2026",
+        grossIncentive: 0,
+        netIncentive: 0,
+        isDisqualified: false,
+        statusText: "🚀 Starts 01/12/2026 (Tomorrow)",
+        halfDaysCount: 0,
+        pillars: {
+          p1_newDealerActivation: { total: 0, count: 0, details: [] },
+          p2_autoPayMandate: { total: 0, count: 0 },
+          p3_dealerTargets: { total: 0, monthlyHits: 0, quarterBonus: 0 },
+          p4_multiBrandDepth: { total: 0, count: 0 },
+          p5_beatConversion: { total: 0, pct: 0, billed10kCount: 0, totalBeat: 0 },
+          p6_visitMilestone: { total: 0, count: 0, unlocked: false }
+        }
+      };
+    }
+
     var allOrders = getCachedExternalOrders() || [];
     var opSheet = getSheetSafely("Daily Operation");
     var opData = opSheet ? opSheet.getDataRange().getValues() : [];
@@ -4071,11 +4109,17 @@ function calculate6PillarMonthlyIncentives(staffName, targetDate) {
       var fMetaSheet = getSheetSafely("Field Attendance Meta");
       if (fMetaSheet) {
         var fData = fMetaSheet.getDataRange().getValues();
+        var policyEffDate = new Date(2026, 11, 1, 0, 0, 0, 0);
         for (var r = 1; r < fData.length; r++) {
-          var rStaff = String(fData[r][1] || "").trim().toLowerCase();
-          var rStatus = String(fData[r][11] || "").trim().toUpperCase();
-          if (rStaff === staffLower && rStatus.includes("HALF DAY")) {
-            halfDaysCount++;
+          var rD = fData[r][0];
+          var rDObj = (rD instanceof Date) ? rD : extractDateSafe(rD);
+          if (!rDObj || rDObj.getTime() < policyEffDate.getTime()) continue;
+          if (rDObj.getMonth() === currentMonth && rDObj.getFullYear() === currentYear) {
+            var rStaff = String(fData[r][1] || "").trim().toLowerCase();
+            var rStatus = String(fData[r][11] || "").trim().toUpperCase();
+            if (rStaff === staffLower && rStatus.includes("HALF DAY")) {
+              halfDaysCount++;
+            }
           }
         }
       }
