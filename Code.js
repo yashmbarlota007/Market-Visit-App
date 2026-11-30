@@ -83,6 +83,11 @@ function doGet(e) {
     }
   }
 
+  if (e && e.parameter && e.parameter.testFieldAtt) {
+    var attRes = evaluateAndSyncDailyFieldAttendance(e.parameter.testFieldAtt, new Date());
+    return ContentService.createTextOutput(JSON.stringify(attRes, null, 2)).setMimeType(ContentService.MimeType.JSON);
+  }
+  
   if (e && e.parameter && e.parameter.testStaff) {
     try {
       var t0 = new Date().getTime();
@@ -1846,6 +1851,11 @@ function getStaffDashboardData(staffName) {
     dashboard.today.routeCoverage = { hasPunchedToday: false, primaryRoute: null, routes: [] };
   }
 
+    try {
+    dashboard.fieldAttendance = evaluateAndSyncDailyFieldAttendance(staffNameClean, new Date());
+  } catch(eFieldAtt) {
+    Logger.log("Field attendance evaluation error: " + eFieldAtt.message);
+  }
   return dashboard;
 }
 
@@ -1964,6 +1974,9 @@ function compileEODReport(staffName) {
 }
 
 function generateWhatsAppEOD(staffName) {
+  try {
+    evaluateAndSyncDailyFieldAttendance(staffName, new Date());
+  } catch(eEodAtt) {}
   var dash = getStaffDashboardData(staffName);
   var rules = (dash && dash.rules) ? dash.rules : getIncentiveRules();
   var staffNameClean = String(staffName || "").trim();
@@ -2904,7 +2917,7 @@ function generateMorningBriefing(areaName) {
   var wtdPct = Math.round((wtdSales / wtdTarget) * 100);
 
   report += "🎯 *TARGET vs ACHIEVEMENT*" + nl;
-  report += "• *MTD (Is Mahine):* ₹" + (mtdSales/100000).toFixed(2) + "L / ₹10L (" + targetPct + "%)" + nl;
+  report += "• *MTD (Is Mahine):* ₹" + (mtdSales/100000).toFixed(2) + "L / ���10L (" + targetPct + "%)" + nl;
   report += "• *WTD (Is Hafte):* ₹" + (wtdSales/100000).toFixed(2) + "L / ₹2.5L (" + wtdPct + "%)" + nl + nl;
   
   report += "📊 *BRAND TARGETS (MTD)*" + nl;
@@ -3475,5 +3488,266 @@ function doPost(e) {
     return ContentService.createTextOutput(JSON.stringify({ success: true, message: "Action received" })).setMimeType(ContentService.MimeType.JSON);
   } catch(errPost) {
     return ContentService.createTextOutput(JSON.stringify({ success: false, error: errPost.message })).setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+
+// =====================================================================
+// FIELD ATTENDANCE & PERFORMANCE BRIDGE ENGINE
+// Connects Market Visits to Attendance App
+// =====================================================================
+
+function getOrCreateFieldAttendanceMetaSheet(ss) {
+  if (!ss) ss = getActiveSpreadsheet();
+  var sheet = getSheetSafely("Field Attendance Meta");
+  if (!sheet) {
+    sheet = ss.insertSheet("Field Attendance Meta");
+    var headers = [
+      "Date",
+      "Staff Name",
+      "First Visit Time",
+      "Last Visit Time",
+      "Unique Shops Visited",
+      "Total Market Hours",
+      "Max Idle Gap (Mins)",
+      "First Visit <= 11:30 AM",
+      "12+ Shops Visited",
+      "Market Hours OK",
+      "Gap <= 90m OK",
+      "Final Day Status",
+      "Grace Buffer Used",
+      "Remaining Buffers",
+      "Remarks / Penalties"
+    ];
+    sheet.appendRow(headers);
+    sheet.getRange(1, 1, 1, headers.length).setFontWeight("bold").setBackground("#0f172a").setFontColor("#ffffff");
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function getStaffMonthlyGraceBufferCount(staffName, monthYearStr) {
+  try {
+    var ss = getActiveSpreadsheet();
+    var sheet = getOrCreateFieldAttendanceMetaSheet(ss);
+    var data = sheet.getDataRange().getValues();
+    var usedCount = 0;
+    var staffLower = String(staffName || "").trim().toLowerCase();
+    
+    // Default 3 buffers per month
+    for (var r = 1; r < data.length; r++) {
+      var rDate = data[r][0];
+      var rStaff = String(data[r][1] || "").trim().toLowerCase();
+      var rBufferUsed = String(data[r][12] || "").trim().toUpperCase();
+      
+      var rMonthYear = "";
+      if (rDate instanceof Date) {
+        rMonthYear = (rDate.getMonth() + 1) + "/" + rDate.getFullYear();
+      } else if (typeof rDate === "string" && rDate.indexOf("/") > -1) {
+        var parts = rDate.split("/");
+        if (parts.length >= 3) rMonthYear = parseInt(parts[1], 10) + "/" + parts[2];
+      }
+      
+      if (rStaff === staffLower && rMonthYear === monthYearStr && (rBufferUsed === "YES" || rBufferUsed === "TRUE" || rBufferUsed === "1")) {
+        usedCount++;
+      }
+    }
+    return Math.max(0, 3 - usedCount);
+  } catch(e) {
+    Logger.log("Error in getStaffMonthlyGraceBufferCount: " + e.message);
+    return 3;
+  }
+}
+
+function evaluateAndSyncDailyFieldAttendance(staffName, targetDate) {
+  try {
+    var ss = getActiveSpreadsheet();
+    var staffClean = String(staffName || "").trim();
+    if (!staffClean) return { success: false, error: "Staff name missing" };
+    
+    var dateObj = targetDate ? new Date(targetDate) : new Date();
+    dateObj.setHours(0, 0, 0, 0);
+    var targetDateStr = Utilities.formatDate(dateObj, Session.getScriptTimeZone(), "dd/MM/yyyy");
+    var monthYearStr = (dateObj.getMonth() + 1) + "/" + dateObj.getFullYear();
+    
+    var opSheet = getSheetSafely("Daily Operation");
+    if (!opSheet) return { success: false, error: "Daily Operation sheet missing" };
+    
+    var opData = opSheet.getDataRange().getValues();
+    var staffLower = staffClean.toLowerCase();
+    var dayVisits = [];
+    var isOutstation = false;
+    
+    for (var i = 1; i < opData.length; i++) {
+      var rStaff = String(opData[i][3] || "").trim().toLowerCase();
+      if (rStaff !== staffLower) continue;
+      
+      var rDate = extractDateSafe(opData[i][1]);
+      if (!rDate) continue;
+      
+      var checkDate = new Date(rDate);
+      checkDate.setHours(0, 0, 0, 0);
+      if (checkDate.getTime() === dateObj.getTime()) {
+        var dealerName = String(opData[i][5] || "").trim();
+        var areaName = String(opData[i][4] || "").trim().toUpperCase();
+        
+        // Outstation detection: Areas outside Nagar / City / Savedi
+        if (areaName && !areaName.includes("CITY") && !areaName.includes("NAGAR") && !areaName.includes("SAVEDI") && !areaName.includes("KOTLA")) {
+          isOutstation = true;
+        }
+        
+        dayVisits.push({
+          time: rDate,
+          dealer: dealerName,
+          area: areaName
+        });
+      }
+    }
+    
+    // Sort visits chronologically
+    dayVisits.sort(function(a, b) { return a.time.getTime() - b.time.getTime(); });
+    
+    var uniqueDealersSet = {};
+    for (var v = 0; v < dayVisits.length; v++) {
+      var dKey = dayVisits[v].dealer.toUpperCase();
+      if (dKey) uniqueDealersSet[dKey] = true;
+    }
+    var uniqueShopsCount = Object.keys(uniqueDealersSet).length;
+    
+    var firstVisitTime = dayVisits.length > 0 ? dayVisits[0].time : null;
+    var lastVisitTime = dayVisits.length > 0 ? dayVisits[dayVisits.length - 1].time : null;
+    
+    var firstVisitStr = firstVisitTime ? Utilities.formatDate(firstVisitTime, Session.getScriptTimeZone(), "HH:mm") : "--:--";
+    var lastVisitStr = lastVisitTime ? Utilities.formatDate(lastVisitTime, Session.getScriptTimeZone(), "HH:mm") : "--:--";
+    
+    // 1. Rule 1: First Visit <= 11:30 AM
+    var isFirstVisitOk = false;
+    if (firstVisitTime) {
+      var h = firstVisitTime.getHours();
+      var m = firstVisitTime.getMinutes();
+      if (h < 11 || (h === 11 && m <= 30)) {
+        isFirstVisitOk = true;
+      }
+    }
+    
+    // 2. Rule 2: Minimum 12 unique dealers
+    var isShopsOk = (uniqueShopsCount >= 12);
+    
+    // 3. Rule 3: Market Time (City: 7h, Outstation: 6h)
+    var reqHours = isOutstation ? 6.0 : 7.0;
+    var marketHours = 0;
+    if (firstVisitTime && lastVisitTime) {
+      marketHours = (lastVisitTime.getTime() - firstVisitTime.getTime()) / (1000 * 60 * 60);
+    }
+    var isMarketHoursOk = (marketHours >= (reqHours - 0.15)); // 10-min rounding buffer
+    
+    // 4. Rule 4: Maximum 90-min idle gap between consecutive visits
+    var maxGapMinutes = 0;
+    for (var g = 1; g < dayVisits.length; g++) {
+      var gapMs = dayVisits[g].time.getTime() - dayVisits[g - 1].time.getTime();
+      var gapMins = Math.round(gapMs / (1000 * 60));
+      if (gapMins > maxGapMinutes) maxGapMinutes = gapMins;
+    }
+    var isGapOk = (dayVisits.length <= 1) || (maxGapMinutes <= 90);
+    
+    // Remaining buffers for month
+    var buffersLeft = getStaffMonthlyGraceBufferCount(staffClean, monthYearStr);
+    
+    var allRulesPassed = (isFirstVisitOk && isShopsOk && isMarketHoursOk && isGapOk);
+    var finalStatus = "Absent";
+    var bufferUsed = false;
+    var remarks = "";
+    
+    if (dayVisits.length === 0) {
+      finalStatus = "Absent";
+      remarks = "No visits punched in Market App";
+    } else if (allRulesPassed) {
+      finalStatus = "Full Day";
+      remarks = "All 4 Market Rules Satisfied (12+ shops, 7h/6h, 11:30 check-in, gap <= 90m)";
+    } else {
+      var failureReasons = [];
+      if (!isFirstVisitOk) failureReasons.push("1st Visit after 11:30 AM (" + firstVisitStr + ")");
+      if (!isShopsOk) failureReasons.push("Only " + uniqueShopsCount + "/12 unique shops visited");
+      if (!isMarketHoursOk) failureReasons.push("Market Time " + marketHours.toFixed(1) + "h < " + reqHours + "h target");
+      if (!isGapOk) failureReasons.push("Max idle gap " + maxGapMinutes + "m > 90m allowed");
+      
+      if (buffersLeft > 0) {
+        finalStatus = "Full Day";
+        bufferUsed = true;
+        buffersLeft = buffersLeft - 1;
+        remarks = "Full Day via Grace Buffer (" + failureReasons.join(", ") + ")";
+      } else {
+        finalStatus = "Half Day";
+        remarks = "Half Day Penalty: Buffers exhausted (" + failureReasons.join(", ") + ")";
+      }
+    }
+    
+    // Save to Field Attendance Meta sheet
+    var metaSheet = getOrCreateFieldAttendanceMetaSheet(ss);
+    var metaData = metaSheet.getDataRange().getValues();
+    var existingRow = -1;
+    
+    for (var r = 1; r < metaData.length; r++) {
+      var mDate = metaData[r][0];
+      var mDateStr = "";
+      if (mDate instanceof Date) {
+        mDateStr = Utilities.formatDate(mDate, Session.getScriptTimeZone(), "dd/MM/yyyy");
+      } else {
+        mDateStr = String(mDate || "");
+      }
+      var mStaff = String(metaData[r][1] || "").trim().toLowerCase();
+      if (mStaff === staffLower && mDateStr === targetDateStr) {
+        existingRow = r + 1;
+        break;
+      }
+    }
+    
+    var rowValues = [
+      targetDateStr,
+      staffClean,
+      firstVisitStr,
+      lastVisitStr,
+      uniqueShopsCount,
+      marketHours.toFixed(2),
+      maxGapMinutes,
+      isFirstVisitOk ? "YES" : "NO",
+      isShopsOk ? "YES" : "NO",
+      isMarketHoursOk ? "YES" : "NO",
+      isGapOk ? "YES" : "NO",
+      finalStatus,
+      bufferUsed ? "YES" : "NO",
+      buffersLeft,
+      remarks
+    ];
+    
+    if (existingRow > 0) {
+      metaSheet.getRange(existingRow, 1, 1, rowValues.length).setValues([rowValues]);
+    } else {
+      metaSheet.appendRow(rowValues);
+    }
+    
+    return {
+      success: true,
+      staffName: staffClean,
+      date: targetDateStr,
+      firstVisitTime: firstVisitStr,
+      lastVisitTime: lastVisitStr,
+      uniqueShopsCount: uniqueShopsCount,
+      marketHours: marketHours.toFixed(1),
+      targetHours: reqHours,
+      maxGapMinutes: maxGapMinutes,
+      isFirstVisitOk: isFirstVisitOk,
+      isShopsOk: isShopsOk,
+      isMarketHoursOk: isMarketHoursOk,
+      isGapOk: isGapOk,
+      allRulesPassed: allRulesPassed,
+      finalStatus: finalStatus,
+      bufferUsed: bufferUsed,
+      buffersRemaining: buffersLeft,
+      remarks: remarks
+    };
+  } catch(err) {
+    Logger.log("Error in evaluateAndSyncDailyFieldAttendance: " + err.message);
+    return { success: false, error: err.message };
   }
 }
