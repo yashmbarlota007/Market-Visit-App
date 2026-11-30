@@ -2294,6 +2294,18 @@ function render6PillarIncentives(sp) {
   var totalValEl = document.getElementById('sixPillarTotalVal');
   var badgeEl = document.getElementById('sixPillarStatusBadge');
   var halfDaysEl = document.getElementById('sixPillarHalfDaysText');
+
+  if (sp.isPolicyActive === false) {
+    if (totalValEl) totalValEl.innerText = '₹0';
+    if (badgeEl) {
+      badgeEl.className = 'badge bg-primary';
+      badgeEl.innerText = '🚀 Starts 01/12/2026';
+    }
+    if (halfDaysEl) {
+      halfDaysEl.innerText = 'December 2026 cycle starts tomorrow (01/12/2026)';
+    }
+    return;
+  }
   
   if (totalValEl) totalValEl.innerText = '₹' + Math.round(sp.netIncentive || 0).toLocaleString('en-IN');
   if (halfDaysEl) {
@@ -2369,7 +2381,10 @@ function updateFieldAttendanceHud(att) {
   }
 
   if (badge) {
-    if (att.allRulesPassed) {
+    if (att.isPolicyActive === false) {
+      badge.className = 'badge bg-primary text-white';
+      badge.innerHTML = '🚀 Starts 01/12/2026';
+    } else if (att.allRulesPassed) {
       badge.className = 'badge bg-success';
       badge.innerHTML = '🟢 Full Day On Track';
     } else if (att.bufferUsed) {
@@ -2382,6 +2397,9 @@ function updateFieldAttendanceHud(att) {
       badge.className = 'badge bg-secondary';
       badge.innerHTML = '⚪ Not Started';
     }
+  }
+  if (att.isPolicyActive === false && bufferText) {
+    bufferText.innerHTML = '<i class="bi bi-calendar-check text-info"></i> Starts <b>01/12/2026</b> (3 Buffers Fresh for Dec)';
   }
 }
 
