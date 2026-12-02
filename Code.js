@@ -2564,6 +2564,10 @@ function saveFormRecord(formObject) {
   rowData[41] = photoUrl; 
   rowData[42] = String(formObject.checkInTime || "").trim();
   rowData[43] = String(formObject.dwellMinutes || "").trim();
+  try {
+    if (!sheet.getRange(1, 43).getValue()) sheet.getRange(1, 43).setValue("Shop Check-In");
+    if (!sheet.getRange(1, 44).getValue()) sheet.getRange(1, 44).setValue("Shop Stay Duration");
+  } catch(eHdr) {}
 
   sheet.appendRow(rowData);
     return "Data aur Selfie successfully upload ho gayi!";
