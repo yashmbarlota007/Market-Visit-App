@@ -4268,6 +4268,25 @@ function getDealerLiveDues(dealerName) {
 var ATTENDANCE_SPREADSHEET_ID = "1ZpvENHxTp_4_QEfc0IUzU5RJL-ZiwxmfxZNM178U7AA";
 var _cachedAttPunchMap = null;
 
+function parseFullTimestampSafe_(rawTs) {
+  if (!rawTs) return null;
+  if (rawTs instanceof Date) return isNaN(rawTs.getTime()) ? null : rawTs;
+  var s = String(rawTs).trim();
+  if (!s) return null;
+  var dm = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(AM|PM))?)?$/i);
+  if (dm) {
+    var hr = parseInt(dm[4] || "0", 10);
+    var mn = parseInt(dm[5] || "0", 10);
+    var sc = parseInt(dm[6] || "0", 10);
+    var ap = (dm[7] || "").toUpperCase();
+    if (ap === "PM" && hr < 12) hr += 12;
+    if (ap === "AM" && hr === 12) hr = 0;
+    return new Date(parseInt(dm[3], 10), parseInt(dm[2], 10) - 1, parseInt(dm[1], 10), hr, mn, sc);
+  }
+  var d = new Date(s);
+  return isNaN(d.getTime()) ? null : d;
+}
+
 function getAttendancePunchMap_() {
   if (_cachedAttPunchMap) return _cachedAttPunchMap;
   var map = {};
@@ -4308,7 +4327,7 @@ function getAttendancePunchMap_() {
       var tz = Session.getScriptTimeZone();
       for (var li = 1; li < lData.length; li++) {
         var rawTs = lData[li][0];
-        var dObj = extractDateSafe(rawTs);
+        var dObj = parseFullTimestampSafe_(rawTs);
         if (!dObj) continue;
 
         var dateKey = Utilities.formatDate(dObj, tz, "dd/MM/yyyy");
