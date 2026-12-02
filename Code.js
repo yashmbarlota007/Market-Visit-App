@@ -250,7 +250,7 @@ function getIncentiveRules() {
     pcRate: 0, 
     thousandRate: 0, 
     brandRates: {},
-    kmRate: 3.50
+    kmRate: 2.50
   };
   
   var sheet = getSheetSafely("Incentive Master");
@@ -1421,7 +1421,7 @@ function getDealerGpsLookupMap() {
 
 function calculateDailyRouteDistance(dayVisits, dealerGpsLookup, kmRate) {
   dayVisits = dayVisits || [];
-  kmRate = kmRate || 3.50;
+  kmRate = kmRate || 2.50;
   if (dayVisits.length === 0) {
     return {
       totalKm: 0,
@@ -2200,8 +2200,8 @@ function generateWhatsAppEOD(staffName) {
   report += "• Last Punch: *" + lastVisitStr + "*" + nl;
   report += "• Avg Time/Store: *" + avgMinsPerStore + " mins*" + nl;
   report += "• Route Efficiency: *" + (avgMinsPerStore > 40 ? "Needs Improvement ⚠️" : "Optimal ✅") + "*" + nl;
-  var todayTravel = (dash && dash.today && dash.today.travel) ? dash.today.travel : { totalKm: 0, allowance: 0, ratePerKm: 3.5, stopsCount: 0 };
-  report += "• Field Travel: *" + (todayTravel.totalKm || 0) + " KM* (Petrol Allowance: *₹" + (todayTravel.allowance || 0) + "* @ ₹" + (todayTravel.ratePerKm || 3.5).toFixed(2) + "/km)*" + nl;
+  var todayTravel = (dash && dash.today && dash.today.travel) ? dash.today.travel : { totalKm: 0, allowance: 0, ratePerKm: 2.5, stopsCount: 0 };
+  report += "• Field Travel: *" + (todayTravel.totalKm || 0) + " KM* (Petrol Allowance: *₹" + (todayTravel.allowance || 0) + "* @ ₹" + (todayTravel.ratePerKm || 2.5).toFixed(2) + "/km)*" + nl;
   report += "• Route Stops: *" + (todayTravel.stopsCount || 0) + " Counters* (HQ Round Trip)*" + nl;
   report += nl;
   
