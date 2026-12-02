@@ -3192,19 +3192,23 @@ function openPerfModal(metricType) {
     if (visitsList.length === 0) {
       body.innerHTML = '<div class="text-center p-4 text-muted fw-bold"><i class="bi bi-calendar-x fs-1 d-block mb-2 text-secondary"></i>No store visits recorded for ' + periodLabel + '.</div>';
     } else {
-      var html = '<div class="alert alert-primary py-2 px-3 mb-3 d-flex justify-content-between align-items-center" style="font-size:13px;">' +
+      var html = '<div class="alert alert-primary py-2 px-3 mb-2 d-flex justify-content-between align-items-center" style="font-size:13px;">' +
                    '<span><b>Total Visits:</b> ' + visitsList.length + '</span>' +
                    '<span><b>Unique Dealers:</b> ' + (m.uniqueDealersCount || 0) + '</span>' +
                  '</div>';
+      html += buildDayAttendanceSummaryHtml_(visitsList);
       
       visitsList.forEach(function(v, idx) {
         var dName = v.dealer || v.dealerName || v.shop || 'Store Visit';
         var mapLink = v.location ? '<a href="https://www.google.com/maps?q=' + encodeURIComponent(v.location) + '" target="_blank" class="btn btn-sm btn-outline-primary py-0 px-2" style="font-size:11px;"><i class="bi bi-geo-alt-fill"></i> Map</a>' : '';
+        var outFmt = formatVisitDateTime('', v.timeStr) || '--';
+        var inFmt = v.checkInStr ? formatVisitDateTime('', v.checkInStr) : '';
+        var timeBadgeTxt = (v.dateStr || '') + (inFmt && inFmt !== '--:--' ? (' • In: ' + inFmt) : '') + ' • Out: ' + outFmt + (v.dwellStr ? (' (' + v.dwellStr + ')') : '');
         html += '<div class="card mb-2 border-0 shadow-sm" style="border-radius:10px;">' +
                   '<div class="card-body p-3">' +
                     '<div class="d-flex justify-content-between align-items-start mb-1">' +
                       '<h6 class="fw-bold text-dark mb-0">' + (idx + 1) + '. ' + escapeHtmlSafe(dName) + '</h6>' +
-                      '<span class="badge bg-primary-subtle text-primary border border-primary-subtle fw-semibold" style="font-size:11.5px;"><i class="bi bi-clock-history me-1"></i>' + formatVisitDateTime(v.dateStr, v.timeStr) + '</span>' +
+                      '<span class="badge bg-primary-subtle text-primary border border-primary-subtle fw-semibold" style="font-size:11px;"><i class="bi bi-clock-history me-1"></i>' + escapeHtmlSafe(timeBadgeTxt) + '</span>' +
                     '</div>' +
                     '<div class="text-muted small mb-2"><i class="bi bi-pin-map"></i> ' + escapeHtmlSafe(v.area || '') + '</div>' +
                     '<div class="d-flex justify-content-between align-items-center pt-2 border-top">' +
@@ -3683,11 +3687,72 @@ function openCeoPerfModal(metricType, filterStaff) {
     if (visitsList.length === 0) {
       body.innerHTML = '<div class="text-center p-4 text-muted fw-bold">No store visits recorded for ' + periodLabel + '.</div>';
     } else {
-      var html = '<div class="table-responsive"><table class="table table-sm table-hover align-middle mb-0" style="font-size:12.5px;">' +
-                 '<thead class="table-dark"><tr><th>#</th><th>Dealer</th><th>Staff</th><th>Area</th><th>Time</th><th>GPS</th></tr></thead><tbody>';
+
+function buildDayAttendanceSummaryHtml_(visitsList) {
+  if (!visitsList || visitsList.length === 0) return '';
+  var dayGroups = {};
+  var orderKeys = [];
+  visitsList.forEach(function(v) {
+    var s = v.staff || 'Staff';
+    var d = v.dateStr || '';
+    if (!d) return;
+    var k = s + '||' + d;
+    if (!dayGroups[k]) {
+      dayGroups[k] = {
+        staff: s,
+        dateStr: d,
+        dayPunchIn: v.dayPunchIn || '',
+        dayPunchOut: v.dayPunchOut || '',
+        firstShopTime: v.checkInStr || v.timeStr || '',
+        lastShopOut: v.timeStr || ''
+      };
+      orderKeys.push(k);
+    } else {
+      if (v.dayPunchIn && !dayGroups[k].dayPunchIn) dayGroups[k].dayPunchIn = v.dayPunchIn;
+      if (v.dayPunchOut && !dayGroups[k].dayPunchOut) dayGroups[k].dayPunchOut = v.dayPunchOut;
+      if (v.timeStr) dayGroups[k].lastShopOut = v.timeStr;
+    }
+  });
+  if (orderKeys.length === 0) return '';
+  var outHtml = '<div class="mb-2">';
+  orderKeys.slice(0, 5).forEach(function(k) {
+    var g = dayGroups[k];
+    var attInTxt = g.dayPunchIn ? ('<span class="text-success fw-bold">' + g.dayPunchIn + '</span>') : '<span class="text-muted">--</span>';
+    var attOutTxt = g.dayPunchOut ? ('<span class="text-danger fw-bold">' + g.dayPunchOut + '</span>') : '<span class="badge bg-warning text-dark">Pending / Active</span>';
+    outHtml += '<div class="alert alert-light border py-1.5 px-2.5 mb-1.5 shadow-xs d-flex flex-wrap justify-content-between align-items-center gap-1" style="font-size:11.5px; background:#f8fafc;">' +
+      '<span><b>📅 ' + g.dateStr + '</b> (' + escapeHtmlSafe(g.staff) + ')</span>' +
+      '<span>🟢 <b>Day In:</b> ' + attInTxt + ' &nbsp;|&nbsp; 🔴 <b>Day Punch Out:</b> ' + attOutTxt + '</span>' +
+    '</div>';
+  });
+  if (orderKeys.length > 5) {
+    outHtml += '<div class="text-muted small px-1">Showing latest 5 day punch summaries...</div>';
+  }
+  outHtml += '</div>';
+  return outHtml;
+}
+
+function formatVisitInOutCellHtml_(v) {
+  var datePart = v.dateStr || '--';
+  var outTime = formatVisitDateTime('', v.timeStr);
+  if (!outTime || outTime === '--:--') outTime = '--';
+  var inTime = v.checkInStr ? formatVisitDateTime('', v.checkInStr) : '';
+  var dwell = v.dwellStr ? (' <span class="text-muted">(' + escapeHtmlSafe(v.dwellStr) + ')</span>') : '';
+  var html = '<div style="line-height:1.35; min-width:115px;">';
+  html += '<div class="fw-semibold text-dark" style="font-size:11.5px;">' + escapeHtmlSafe(datePart) + '</div>';
+  if (inTime && inTime !== '--:--') {
+    html += '<div class="text-success" style="font-size:11px;">🟢 In: <b>' + escapeHtmlSafe(inTime) + '</b></div>';
+  }
+  html += '<div class="text-danger" style="font-size:11px;">🔴 Out: <b>' + escapeHtmlSafe(outTime) + '</b>' + dwell + '</div>';
+  html += '</div>';
+  return html;
+}
+
+      var html = buildDayAttendanceSummaryHtml_(visitsList);
+      html += '<div class="table-responsive"><table class="table table-sm table-hover align-middle mb-0" style="font-size:12.5px;">' +
+                 '<thead class="table-dark"><tr><th>#</th><th>Dealer</th><th>Staff</th><th>Area</th><th>In / Out Time</th><th>GPS</th></tr></thead><tbody>';
       visitsList.forEach(function(v, idx) {
         var mapLink = v.location ? '<a href="https://www.google.com/maps?q=' + encodeURIComponent(v.location) + '" target="_blank" class="btn btn-xs btn-outline-primary py-0 px-1" style="font-size:10.5px;"><i class="bi bi-geo-alt"></i> Map</a>' : '--';
-        html += '<tr><td>' + (idx + 1) + '</td><td><b>' + (v.dealer || '--') + '</b></td><td>' + (v.staff || '--') + '</td><td>' + (v.area || '--') + '</td><td>' + (typeof formatVisitDateTime === 'function' ? formatVisitDateTime(v.dateStr, v.timeStr) : (v.dateStr || '--')) + '</td><td>' + mapLink + '</td></tr>';
+        html += '<tr><td>' + (idx + 1) + '</td><td><b>' + (v.dealer || '--') + '</b></td><td>' + (v.staff || '--') + '</td><td>' + (v.area || '--') + '</td><td>' + formatVisitInOutCellHtml_(v) + '</td><td>' + mapLink + '</td></tr>';
       });
       html += '</tbody></table></div>';
       body.innerHTML = html;
@@ -4469,7 +4534,7 @@ function checkDealerDetails(skipLiveDuesFetch) {
         
         if (geofenceBox) {
           geofenceBox.className = "alert alert-danger mt-2 py-2 px-3 small fw-bold mb-0 border-danger shadow-sm";
-          geofenceBox.innerHTML = '🔒 <b>Visit Punch Blocked:</b> Is dealer ka GPS location lock nahi hai. Pehle upar diya gaya "Lock Dealer GPS Location" button dabayein.';
+          geofenceBox.innerHTML = '���� <b>Visit Punch Blocked:</b> Is dealer ka GPS location lock nahi hai. Pehle upar diya gaya "Lock Dealer GPS Location" button dabayein.';
           geofenceBox.style.display = 'block';
         }
         
@@ -4630,9 +4695,20 @@ function verifyCurrentGeofence() {
   var allowedRadius = Math.max(100, parseFloat(dealer.radius) || 100);
   
   if (distMeters <= allowedRadius) {
-    // INSIDE SHOP GEOFENCE: Clean UI - hide warning box completely!
+    // INSIDE SHOP GEOFENCE: Record automatic Shop Check-In timestamp for In/Out tracking
+    if (!window._activeShopCheckInMap) window._activeShopCheckInMap = {};
+    if (!window._activeShopCheckInMap[dealerName]) {
+      var nowIn = new Date();
+      var pad2 = function(n) { return n < 10 ? '0' + n : '' + n; };
+      var hh24 = pad2(nowIn.getHours()) + ':' + pad2(nowIn.getMinutes()) + ':' + pad2(nowIn.getSeconds());
+      var dispIn = nowIn.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
+      window._activeShopCheckInMap[dealerName] = { checkInTimeStr: hh24, displayIn: dispIn, checkInMs: nowIn.getTime() };
+    }
+    var cinInfo = window._activeShopCheckInMap[dealerName];
     if (geofenceBox) {
-      geofenceBox.style.display = 'none';
+      geofenceBox.className = "alert alert-success mt-2 py-1.5 px-3 small fw-semibold mb-0 border-success shadow-xs";
+      geofenceBox.innerHTML = '🟢 <b>Shop Check-In:</b> ' + cinInfo.displayIn + ' <span class="text-muted">(Submit par Punch-Out time save hoga)</span>';
+      geofenceBox.style.display = 'block';
     }
     if (submitBtn) {
       submitBtn.disabled = false;
@@ -4772,6 +4848,8 @@ function submitData() {
     task: document.getElementById('task').value, 
     location: document.getElementById('location').value, 
     photoData: document.getElementById('compressedPhotoData').value, 
+    checkInTime: (window._activeShopCheckInMap && window._activeShopCheckInMap[dealerName]) ? window._activeShopCheckInMap[dealerName].checkInTimeStr : '',
+    dwellMinutes: (window._activeShopCheckInMap && window._activeShopCheckInMap[dealerName]) ? (Math.max(0, Math.round((Date.now() - window._activeShopCheckInMap[dealerName].checkInMs) / 60000)) + ' min') : '',
     feedback: document.getElementById('feedback').value,
     bAirpods: document.getElementById('bAirpods').value, 
     bNeckband: document.getElementById('bNeckband').value, 
@@ -4833,7 +4911,8 @@ function submitData() {
     });
     
     var currentStaff = document.getElementById('staffName') ? document.getElementById('staffName').value : formData.staffName;
-    document.getElementById('visitForm').reset(); 
+    if (window._activeShopCheckInMap && formData && formData.dealerName) delete window._activeShopCheckInMap[formData.dealerName];
+        document.getElementById('visitForm').reset(); 
     document.getElementById('previewImg').style.display = 'none'; 
     document.getElementById('compressedPhotoData').value = ""; 
     document.getElementById('gpsStatus').innerText = "";
