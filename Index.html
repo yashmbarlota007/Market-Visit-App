@@ -3203,7 +3203,7 @@ function openPerfModal(metricType) {
         var mapLink = v.location ? '<a href="https://www.google.com/maps?q=' + encodeURIComponent(v.location) + '" target="_blank" class="btn btn-sm btn-outline-primary py-0 px-2" style="font-size:11px;"><i class="bi bi-geo-alt-fill"></i> Map</a>' : '';
         var outFmt = formatVisitDateTime('', v.timeStr) || '--';
         var inFmt = v.checkInStr ? formatVisitDateTime('', v.checkInStr) : '';
-        var timeBadgeTxt = (v.dateStr || '') + (inFmt && inFmt !== '--:--' ? (' • In: ' + inFmt) : '') + ' • Out: ' + outFmt + (v.dwellStr ? (' (' + v.dwellStr + ')') : '');
+        var timeBadgeTxt = (v.dateStr || '') + (inFmt && inFmt !== '--:--' ? (' • In: ' + inFmt + ' • Stay: ' + (v.dwellStr || '0m')) : '') + ' • Out: ' + outFmt;
         html += '<div class="card mb-2 border-0 shadow-sm" style="border-radius:10px;">' +
                   '<div class="card-body p-3">' +
                     '<div class="d-flex justify-content-between align-items-start mb-1">' +
@@ -3735,14 +3735,17 @@ function formatVisitInOutCellHtml_(v) {
   var datePart = v.dateStr || '--';
   var outTime = formatVisitDateTime('', v.timeStr);
   if (!outTime || outTime === '--:--') outTime = '--';
-  var inTime = v.checkInStr ? formatVisitDateTime('', v.checkInStr) : '';
-  var dwell = v.dwellStr ? (' <span class="text-muted">(' + escapeHtmlSafe(v.dwellStr) + ')</span>') : '';
-  var html = '<div style="line-height:1.35; min-width:115px;">';
-  html += '<div class="fw-semibold text-dark" style="font-size:11.5px;">' + escapeHtmlSafe(datePart) + '</div>';
+  var inTime = (v.checkInStr && v.checkInStr !== '--:--') ? formatVisitDateTime('', v.checkInStr) : '';
+  var dwellTxt = v.dwellStr ? escapeHtmlSafe(v.dwellStr) : '';
+  var html = '<div style="line-height:1.38; min-width:130px;">';
+  html += '<div class="fw-bold text-dark" style="font-size:11.5px;">' + escapeHtmlSafe(datePart) + '</div>';
   if (inTime && inTime !== '--:--') {
-    html += '<div class="text-success" style="font-size:11px;">🟢 In: <b>' + escapeHtmlSafe(inTime) + '</b></div>';
+    html += '<div class="text-success" style="font-size:11px;">🟢 Shop In: <b>' + escapeHtmlSafe(inTime) + '</b></div>';
+    html += '<div class="text-primary" style="font-size:11px;">⏱️ Stay: <b>' + (dwellTxt || '0 min') + '</b></div>';
+  } else {
+    html += '<div class="text-muted" style="font-size:10.5px;">🟢 Shop In: -- <span style="font-size:9.5px;">(Old)</span></div>';
   }
-  html += '<div class="text-danger" style="font-size:11px;">🔴 Out: <b>' + escapeHtmlSafe(outTime) + '</b>' + dwell + '</div>';
+  html += '<div class="text-danger" style="font-size:11px;">🔴 Punch Out: <b>' + escapeHtmlSafe(outTime) + '</b></div>';
   html += '</div>';
   return html;
 }
@@ -4315,7 +4318,8 @@ function loadDealers() {
   if (alertBox) alertBox.style.display = 'none'; 
   if (nav) nav.style.display = 'none';
   if (lockCard) lockCard.style.display = 'none';
-  if (geofenceBox) geofenceBox.style.display = 'none';
+  if (window._shopDwellInterval) { clearInterval(window._shopDwellInterval); window._shopDwellInterval = null; }
+    if (geofenceBox) geofenceBox.style.display = 'none';
   var submitBtn = document.getElementById('submitBtn');
   if (submitBtn) {
     submitBtn.disabled = true;
@@ -4511,6 +4515,10 @@ function checkDealerDetails(skipLiveDuesFetch) {
         '</div>';
         lockCard.style.display = 'block';
         
+        // Auto-fetch GPS if empty so Shop Punch-In starts immediately
+        if (!document.getElementById('location').value && typeof tryAutoSyncStaffGps === 'function') {
+          tryAutoSyncStaffGps();
+        }
         // Verify Geofence
         verifyCurrentGeofence();
         if (!document.getElementById('location').value && navigator.geolocation) {
@@ -4638,6 +4646,93 @@ function triggerLockDealerGPS() {
   }, { enableHighAccuracy: true, timeout: 25000, maximumAge: 0 });
 }
 
+
+function getTodayKeyYmd_() {
+  var d = new Date();
+  var p = function(n) { return n < 10 ? '0' + n : '' + n; };
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+}
+
+function getOrCreateShopCheckIn_(dealerName) {
+  if (!dealerName) return null;
+  if (!window._activeShopCheckInMap) window._activeShopCheckInMap = {};
+  var todayKey = getTodayKeyYmd_();
+  try {
+    var stored = JSON.parse(localStorage.getItem('ym_shop_checkin_v1') || '{}');
+    if (stored._date !== todayKey) {
+      stored = { _date: todayKey };
+    }
+    if (!window._activeShopCheckInMap[dealerName] && stored[dealerName]) {
+      window._activeShopCheckInMap[dealerName] = stored[dealerName];
+    }
+    if (!window._activeShopCheckInMap[dealerName]) {
+      var nowIn = new Date();
+      var pad2 = function(n) { return n < 10 ? '0' + n : '' + n; };
+      var hh24 = pad2(nowIn.getHours()) + ':' + pad2(nowIn.getMinutes()) + ':' + pad2(nowIn.getSeconds());
+      var dispIn = nowIn.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
+      window._activeShopCheckInMap[dealerName] = { checkInTimeStr: hh24, displayIn: dispIn, checkInMs: nowIn.getTime() };
+      stored[dealerName] = window._activeShopCheckInMap[dealerName];
+      localStorage.setItem('ym_shop_checkin_v1', JSON.stringify(stored));
+    }
+  } catch (eLs) {
+    if (!window._activeShopCheckInMap[dealerName]) {
+      var nowIn2 = new Date();
+      var pad2b = function(n) { return n < 10 ? '0' + n : '' + n; };
+      window._activeShopCheckInMap[dealerName] = {
+        checkInTimeStr: pad2b(nowIn2.getHours()) + ':' + pad2b(nowIn2.getMinutes()) + ':' + pad2b(nowIn2.getSeconds()),
+        displayIn: nowIn2.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true }),
+        checkInMs: nowIn2.getTime()
+      };
+    }
+  }
+  return window._activeShopCheckInMap[dealerName];
+}
+
+function clearShopCheckIn_(dealerName) {
+  if (!dealerName) return;
+  if (window._activeShopCheckInMap) delete window._activeShopCheckInMap[dealerName];
+  if (window._shopDwellInterval) { clearInterval(window._shopDwellInterval); window._shopDwellInterval = null; }
+  try {
+    var stored = JSON.parse(localStorage.getItem('ym_shop_checkin_v1') || '{}');
+    delete stored[dealerName];
+    localStorage.setItem('ym_shop_checkin_v1', JSON.stringify(stored));
+  } catch(e) {}
+}
+
+function formatDwellDuration_(msDiff) {
+  var totalSec = Math.max(0, Math.floor(msDiff / 1000));
+  var hrs = Math.floor(totalSec / 3600);
+  var mins = Math.floor((totalSec % 3600) / 60);
+  var secs = totalSec % 60;
+  if (hrs > 0) return hrs + 'h ' + mins + 'm';
+  if (mins > 0) return mins + ' min ' + (secs < 10 ? '0' + secs : secs) + 's';
+  return secs + ' sec';
+}
+
+function startLiveShopDwellTimer_(dealerName, cinInfo) {
+  if (window._shopDwellInterval) { clearInterval(window._shopDwellInterval); window._shopDwellInterval = null; }
+  var renderTick = function() {
+    var curDealer = document.getElementById('dealerName') ? document.getElementById('dealerName').value : '';
+    if (curDealer !== dealerName) {
+      if (window._shopDwellInterval) { clearInterval(window._shopDwellInterval); window._shopDwellInterval = null; }
+      return;
+    }
+    var elapsedMs = Date.now() - cinInfo.checkInMs;
+    var stayStr = formatDwellDuration_(elapsedMs);
+    var isMin5Ok = elapsedMs >= 300000;
+    var stayEl = document.getElementById('shopLiveStayBadge');
+    if (stayEl) {
+      stayEl.innerHTML = '⏱️ Shop Stay: <b>' + stayStr + '</b> ' + (isMin5Ok ? '<span class="badge bg-success ms-1">5m+ Verified ✅</span>' : '<span class="badge bg-warning text-dark ms-1">Min 5m</span>');
+    }
+    var btnEl = document.getElementById('submitBtn');
+    if (btnEl && !btnEl.disabled && !isSubmittingVisit) {
+      btnEl.innerHTML = '<b><i class="bi bi-box-arrow-right"></i> Punch Out & Upload (Stay: ' + stayStr + ')</b>';
+    }
+  };
+  renderTick();
+  window._shopDwellInterval = setInterval(renderTick, 1000);
+}
+
 function verifyCurrentGeofence() {
   var locVal = document.getElementById('location').value;
   var dealerName = document.getElementById('dealerName').value;
@@ -4695,26 +4790,20 @@ function verifyCurrentGeofence() {
   var allowedRadius = Math.max(100, parseFloat(dealer.radius) || 100);
   
   if (distMeters <= allowedRadius) {
-    // INSIDE SHOP GEOFENCE: Record automatic Shop Check-In timestamp for In/Out tracking
-    if (!window._activeShopCheckInMap) window._activeShopCheckInMap = {};
-    if (!window._activeShopCheckInMap[dealerName]) {
-      var nowIn = new Date();
-      var pad2 = function(n) { return n < 10 ? '0' + n : '' + n; };
-      var hh24 = pad2(nowIn.getHours()) + ':' + pad2(nowIn.getMinutes()) + ':' + pad2(nowIn.getSeconds());
-      var dispIn = nowIn.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
-      window._activeShopCheckInMap[dealerName] = { checkInTimeStr: hh24, displayIn: dispIn, checkInMs: nowIn.getTime() };
-    }
-    var cinInfo = window._activeShopCheckInMap[dealerName];
-    if (geofenceBox) {
-      geofenceBox.className = "alert alert-success mt-2 py-1.5 px-3 small fw-semibold mb-0 border-success shadow-xs";
-      geofenceBox.innerHTML = '🟢 <b>Shop Check-In:</b> ' + cinInfo.displayIn + ' <span class="text-muted">(Submit par Punch-Out time save hoga)</span>';
+    // INSIDE SHOP GEOFENCE: Record persistent Shop Check-In & start live Stay timer
+    var cinInfo = getOrCreateShopCheckIn_(dealerName);
+    if (geofenceBox && cinInfo) {
+      geofenceBox.className = "alert alert-success mt-2 py-2 px-3 small fw-semibold mb-0 border-success shadow-xs";
+      geofenceBox.innerHTML = '<div>🟢 <b>Shop Punch-In:</b> ' + cinInfo.displayIn + '</div>' +
+        '<div id="shopLiveStayBadge" class="mt-1 text-primary">⏱️ Shop Stay: <b>0 sec</b></div>' +
+        '<div class="text-muted mt-0.5" style="font-size:10.5px;">Submit dabate hi Punch-Out time & total stay save hoga</div>';
       geofenceBox.style.display = 'block';
     }
     if (submitBtn) {
       submitBtn.disabled = false;
       submitBtn.className = "btn btn-primary w-100 py-3";
-      submitBtn.innerHTML = '<b><i class="bi bi-cloud-arrow-up"></i> Submit & Upload</b>';
     }
+    if (cinInfo) startLiveShopDwellTimer_(dealerName, cinInfo);
   } else {
     // OUTSIDE SHOP GEOFENCE: Anti-Proxy Breach Block
     if (geofenceBox) {
@@ -4848,8 +4937,8 @@ function submitData() {
     task: document.getElementById('task').value, 
     location: document.getElementById('location').value, 
     photoData: document.getElementById('compressedPhotoData').value, 
-    checkInTime: (window._activeShopCheckInMap && window._activeShopCheckInMap[dealerName]) ? window._activeShopCheckInMap[dealerName].checkInTimeStr : '',
-    dwellMinutes: (window._activeShopCheckInMap && window._activeShopCheckInMap[dealerName]) ? (Math.max(0, Math.round((Date.now() - window._activeShopCheckInMap[dealerName].checkInMs) / 60000)) + ' min') : '',
+    checkInTime: (getOrCreateShopCheckIn_(dealerName) || {}).checkInTimeStr || '',
+    dwellMinutes: (function(){ var c = getOrCreateShopCheckIn_(dealerName); return c ? formatDwellDuration_(Date.now() - c.checkInMs) : ''; })(),
     feedback: document.getElementById('feedback').value,
     bAirpods: document.getElementById('bAirpods').value, 
     bNeckband: document.getElementById('bNeckband').value, 
@@ -4911,7 +5000,7 @@ function submitData() {
     });
     
     var currentStaff = document.getElementById('staffName') ? document.getElementById('staffName').value : formData.staffName;
-    if (window._activeShopCheckInMap && formData && formData.dealerName) delete window._activeShopCheckInMap[formData.dealerName];
+    if (formData && formData.dealerName) clearShopCheckIn_(formData.dealerName);
         document.getElementById('visitForm').reset(); 
     document.getElementById('previewImg').style.display = 'none'; 
     document.getElementById('compressedPhotoData').value = ""; 
