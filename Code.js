@@ -122,7 +122,15 @@ function doGet(e) {
       var sMaster = getSheetSafely("Dealer Master");
       var sStaff = getSheetSafely("Live Staff Tracking");
       var sAudit = getSheetSafely("Proxy Audit Log");
+      var sOut = getSheetSafely("Outstanding");
+      var outSample = [];
+      if (sOut) {
+        var oVals = sOut.getDataRange().getValues();
+        for (var oi = 0; oi < Math.min(5, oVals.length); oi++) outSample.push(oVals[oi]);
+      }
       return ContentService.createTextOutput(JSON.stringify({
+        outstandingRows: sOut ? sOut.getLastRow() : 0,
+        outstandingSample: outSample,
         gpsRows: sGps ? sGps.getLastRow() : 0,
         masterRows: sMaster ? sMaster.getLastRow() : 0,
         dealersInArea: getDealersByArea(e.parameter.area || "Sawedi + Balikashram Road"),
@@ -2218,33 +2226,9 @@ function getDealersByArea(area) {
     if (!dealerSheet) return [];
 
     // 1. Outstanding sheet se Bill aur Cash ka map banayenge
-    var billMap = {};
-    var cashMap = {};
-    
-    if (outSheet) {
-      try {
-        var outData = outSheet.getDataRange().getValues();
-        for (var r = 0; r < outData.length; r++) {
-          var bName = String(outData[r][0] || "").trim().toUpperCase();
-          var bVal = String(outData[r][1] || "").trim();
-          if (bName && bVal) {
-             var cleanB = parseFloat(bVal.replace(/[^0-9.]/g, '')) || 0;
-             if (bVal.toUpperCase().indexOf("CR") !== -1) cleanB = -cleanB;
-             billMap[bName] = cleanB;
-          }
-
-          var cName = String(outData[r][4] || "").trim().toUpperCase();
-          var cVal = String(outData[r][5] || "").trim();
-          if (cName && cVal) {
-             var cleanC = parseFloat(cVal.replace(/[^0-9.]/g, '')) || 0;
-             if (cVal.toUpperCase().indexOf("CR") !== -1) cleanC = -cleanC;
-             cashMap[cName] = cleanC;
-          }
-        }
-      } catch (eOut) {
-        Logger.log("Error in Outstanding map: " + eOut.message);
-      }
-    }
+    var outMaps = buildOutstandingMaps_();
+    var billMap = outMaps.billMap;
+    var cashMap = outMaps.cashMap;
 
     // 2. Dealer Location GPS map banayenge (Safe read from Dealer Location GPS sheet)
     var dealerGpsMap = {};
@@ -2253,7 +2237,7 @@ function getDealersByArea(area) {
       if (gpsSheet) {
         var gpsData = gpsSheet.getDataRange().getValues();
         for (var g = 1; g < gpsData.length; g++) {
-          var gName = String(gpsData[g][0] || "").trim().toUpperCase();
+          var gName = normalizeDealerKey_(gpsData[g][0]);
           var gCoords = String(gpsData[g][2] || "").trim();
           var gLat = parseFloat(gpsData[g][3]);
           var gLng = parseFloat(gpsData[g][4]);
@@ -2284,7 +2268,7 @@ function getDealersByArea(area) {
       var dName = String(data[i][1] || "").trim();
       
       if (rowArea === targetArea && dName) {
-        var searchKey = dName.toUpperCase();
+        var searchKey = normalizeDealerKey_(dName);
 
         var gpsInfo = dealerGpsMap[searchKey] || null;
         var hasLocked = (gpsInfo && gpsInfo.isLocked);
@@ -2922,7 +2906,7 @@ function generateMorningBriefing(areaName) {
   var wtdPct = Math.round((wtdSales / wtdTarget) * 100);
 
   report += "🎯 *TARGET vs ACHIEVEMENT*" + nl;
-  report += "• *MTD (Is Mahine):* ₹" + (mtdSales/100000).toFixed(2) + "L / ����10L (" + targetPct + "%)" + nl;
+  report += "• *MTD (Is Mahine):* ₹" + (mtdSales/100000).toFixed(2) + "L / �����10L (" + targetPct + "%)" + nl;
   report += "• *WTD (Is Hafte):* ₹" + (wtdSales/100000).toFixed(2) + "L / ₹2.5L (" + wtdPct + "%)" + nl + nl;
   
   report += "📊 *BRAND TARGETS (MTD)*" + nl;
@@ -3362,36 +3346,16 @@ function getAllDealersGroupedByArea() {
     
     if (!dMaster) return { areas: [], grouped: {} };
 
-    var billMap = {};
-    var cashMap = {};
-    if (outSheet) {
-      try {
-        var outData = outSheet.getDataRange().getValues();
-        for (var r = 0; r < outData.length; r++) {
-          var bName = String(outData[r][0] || "").trim().toUpperCase();
-          var bVal = String(outData[r][1] || "").trim();
-          if (bName && bVal) {
-             var cleanB = parseFloat(bVal.replace(/[^0-9.]/g, '')) || 0;
-             if (bVal.toUpperCase().indexOf("CR") !== -1) cleanB = -cleanB;
-             billMap[bName] = cleanB;
-          }
-          var cName = String(outData[r][4] || "").trim().toUpperCase();
-          var cVal = String(outData[r][5] || "").trim();
-          if (cName && cVal) {
-             var cleanC = parseFloat(cVal.replace(/[^0-9.]/g, '')) || 0;
-             if (cVal.toUpperCase().indexOf("CR") !== -1) cleanC = -cleanC;
-             cashMap[cName] = cleanC;
-          }
-        }
-      } catch(eO) {}
-    }
+    var outMaps = buildOutstandingMaps_();
+    var billMap = outMaps.billMap;
+    var cashMap = outMaps.cashMap;
 
     var dealerGpsMap = {};
     if (gpsSheet) {
       try {
         var gpsData = gpsSheet.getDataRange().getValues();
         for (var g = 1; g < gpsData.length; g++) {
-          var gName = String(gpsData[g][0] || "").trim().toUpperCase();
+          var gName = normalizeDealerKey_(gpsData[g][0]);
           var gCoords = String(gpsData[g][2] || "").trim();
           var gLat = parseFloat(gpsData[g][3]);
           var gLng = parseFloat(gpsData[g][4]);
@@ -3421,7 +3385,7 @@ function getAllDealersGroupedByArea() {
         areaSet[dArea] = true;
         if (!grouped[dArea]) grouped[dArea] = [];
 
-        var searchKey = dName.toUpperCase();
+        var searchKey = normalizeDealerKey_(dName);
         var gpsInfo = dealerGpsMap[searchKey] || null;
         var hasLocked = (gpsInfo && gpsInfo.isLocked);
         var finalGps = hasLocked ? gpsInfo.gps : "";
@@ -4151,5 +4115,86 @@ function calculate6PillarMonthlyIncentives(staffName, targetDate) {
   } catch(err) {
     Logger.log("Error in calculate6PillarMonthlyIncentives: " + err.message);
     return null;
+  }
+}
+
+
+// =====================================================================
+// OUTSTANDING & LIVE DUES HELPERS
+// =====================================================================
+function normalizeDealerKey_(name) {
+  return String(name || "").trim().replace(/\s+/g, " ").toUpperCase();
+}
+
+function parseDuesAmount_(rawVal) {
+  var s = String(rawVal || "").trim();
+  if (!s) return 0;
+  var num = parseFloat(s.replace(/[^0-9.]/g, "")) || 0;
+  var isCr = s.toUpperCase().indexOf("CR") !== -1 || s.indexOf("-") === 0;
+  return isCr ? -num : num;
+}
+
+function buildOutstandingMaps_() {
+  var billMap = {};
+  var cashMap = {};
+  var hasRows = false;
+  try {
+    var outSheet = getSheetSafely("Outstanding");
+    if (outSheet) {
+      var outData = outSheet.getDataRange().getValues();
+      if (outData.length > 0) hasRows = true;
+      for (var r = 0; r < outData.length; r++) {
+        var bName = normalizeDealerKey_(outData[r][0]);
+        var bVal = String(outData[r][1] || "").trim();
+        if (bName && bVal && bName !== "PARTY NAME" && bName !== "PARTICULARS" && bName !== "DEALER NAME" && bName !== "ROW LABELS") {
+          var cleanB = parseDuesAmount_(bVal);
+          if (cleanB !== 0 || !(bName in billMap)) {
+            billMap[bName] = cleanB;
+          }
+        }
+        var cName = normalizeDealerKey_(outData[r][4]);
+        var cVal = String(outData[r][5] || "").trim();
+        if (cName && cVal && cName !== "PARTY NAME" && cName !== "PARTICULARS" && cName !== "DEALER NAME" && cName !== "ROW LABELS") {
+          var cleanC = parseDuesAmount_(cVal);
+          if (cleanC !== 0 || !(cName in cashMap)) {
+            cashMap[cName] = cleanC;
+          }
+        }
+      }
+    }
+  } catch (eOut) {
+    Logger.log("Error in buildOutstandingMaps_: " + eOut.message);
+  }
+  return { billMap: billMap, cashMap: cashMap, hasRows: hasRows };
+}
+
+function getDealerLiveDues(dealerName) {
+  try {
+    var key = normalizeDealerKey_(dealerName);
+    if (!key) return { success: false, billPending: 0, cashPending: 0 };
+    var maps = buildOutstandingMaps_();
+    var billPending = maps.billMap[key] || 0;
+    var cashPending = maps.cashMap[key] || 0;
+    if (!maps.hasRows || (billPending === 0 && cashPending === 0 && !maps.hasRows)) {
+      var dm = getSheetSafely("Dealer Master");
+      if (dm) {
+        var data = dm.getDataRange().getValues();
+        for (var i = 1; i < data.length; i++) {
+          if (normalizeDealerKey_(data[i][1]) === key) {
+            billPending = parseDuesAmount_(data[i][5]);
+            cashPending = parseDuesAmount_(data[i][6]);
+            break;
+          }
+        }
+      }
+    }
+    return {
+      success: true,
+      dealerName: dealerName,
+      billPending: billPending,
+      cashPending: cashPending
+    };
+  } catch (err) {
+    return { success: false, error: err.message, billPending: 0, cashPending: 0 };
   }
 }
