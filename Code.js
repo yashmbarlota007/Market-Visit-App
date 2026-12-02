@@ -70,6 +70,7 @@ function doGet(e) {
         success: true,
         timeMs: (t1 - t0),
         todayVisits: stats.buckets.today.metrics.totalVisits,
+        yesterdaySampleVisit: (stats.buckets.yesterday.companyVisitsList && stats.buckets.yesterday.companyVisitsList[0]) ? stats.buckets.yesterday.companyVisitsList[0] : null,
         todaySales: stats.buckets.today.metrics.totalSales,
         todayLeaderboard: stats.buckets.today.leaderboard.length,
         thisYearVisits: stats.buckets.thisYear.metrics.totalVisits
@@ -971,13 +972,20 @@ function getCEOStatsForRange(startTime, endTime, vData, allOrders) {
           }
 
           var rowTime = formatTimeSafe(vData[i][2]);
+          var checkInStr = vData[i][42] ? formatTimeSafe(vData[i][42]) : "";
+          var dwellStr = String(vData[i][43] || "").trim();
           var dateStr = Utilities.formatDate(dObj, Session.getScriptTimeZone(), "dd/MM/yyyy");
           var locationStr = String(vData[i][11] || "");
+          var attPunch = getAttendancePunchMap_()[staffName.toLowerCase() + "_" + dateStr] || null;
 
           var visitItem = {
             id: String(vData[i][0] || ("V" + i)),
             dateStr: dateStr,
             timeStr: rowTime,
+            checkInStr: checkInStr,
+            dwellStr: dwellStr,
+            dayPunchIn: attPunch ? attPunch.punchIn : "",
+            dayPunchOut: attPunch ? attPunch.punchOut : "",
             staff: staffName,
             area: area,
             dealer: dealer,
@@ -1160,14 +1168,21 @@ function getCEOAllBuckets() {
     var task = String(vData[i][7] || "Store Visit").trim();
     var dateStr = fastFormatDate(dObj);
     var rowTime = formatTimeSafe(vData[i][2]);
+    var checkInStr = vData[i][42] ? formatTimeSafe(vData[i][42]) : "";
+    var dwellStr = String(vData[i][43] || "").trim();
     var loc = String(vData[i][11] || "").trim();
     var feedback = String(vData[i][40] || "");
     var photo = String(vData[i][41] || "");
+    var attPunchB = getAttendancePunchMap_()[staffName.toLowerCase() + "_" + dateStr] || null;
 
     var visitItem = {
       id: String(vData[i][0] || ("V" + i)),
       dateStr: dateStr,
       timeStr: rowTime,
+      checkInStr: checkInStr,
+      dwellStr: dwellStr,
+      dayPunchIn: attPunchB ? attPunchB.punchIn : "",
+      dayPunchOut: attPunchB ? attPunchB.punchOut : "",
       staff: staffName,
       area: area,
       dealer: dealer,
@@ -1599,11 +1614,16 @@ function getStaffDashboardData(staffName) {
           var rawTime = vData[i][2];
           var timeMs = parseTimeToMsSafe(rawTime, dObj);
           
+          var sAttPunch = getAttendancePunchMap_()[staffLower + "_" + dateStr] || null;
           staffVisitsRaw.push({
             id: String(vData[i][0] || ("V" + i)),
             dateObj: dObj,
             dateStr: dateStr,
             timeStr: formatTimeSafe(rawTime),
+            checkInStr: vData[i][42] ? formatTimeSafe(vData[i][42]) : "",
+            dwellStr: String(vData[i][43] || "").trim(),
+            dayPunchIn: sAttPunch ? sAttPunch.punchIn : "",
+            dayPunchOut: sAttPunch ? sAttPunch.punchOut : "",
             timeMs: timeMs,
             dealer: String(vData[i][5] || "").trim(),
             area: String(vData[i][4] || "").trim(),
@@ -1650,6 +1670,10 @@ function getStaffDashboardData(staffName) {
         id: vRaw.id,
         dateStr: vRaw.dateStr,
         timeStr: vRaw.timeStr,
+        checkInStr: vRaw.checkInStr || "",
+        dwellStr: vRaw.dwellStr || "",
+        dayPunchIn: vRaw.dayPunchIn || "",
+        dayPunchOut: vRaw.dayPunchOut || "",
         dealer: vRaw.dealer,
         area: vRaw.area,
         task: vRaw.task,
@@ -2538,6 +2562,8 @@ function saveFormRecord(formObject) {
   
   rowData[40] = formObject.feedback; 
   rowData[41] = photoUrl; 
+  rowData[42] = String(formObject.checkInTime || "").trim();
+  rowData[43] = String(formObject.dwellMinutes || "").trim();
 
   sheet.appendRow(rowData);
     return "Data aur Selfie successfully upload ho gayi!";
@@ -4233,4 +4259,90 @@ function getDealerLiveDues(dealerName) {
   } catch (err) {
     return { success: false, error: err.message, billPending: 0, cashPending: 0 };
   }
+}
+
+
+// =====================================================================
+// ATTENDANCE PUNCH-IN / PUNCH-OUT BRIDGE (Reads Attendance_Logs)
+// =====================================================================
+var ATTENDANCE_SPREADSHEET_ID = "1ZpvENHxTp_4_QEfc0IUzU5RJL-ZiwxmfxZNM178U7AA";
+var _cachedAttPunchMap = null;
+
+function getAttendancePunchMap_() {
+  if (_cachedAttPunchMap) return _cachedAttPunchMap;
+  var map = {};
+  try {
+    var attSs = SpreadsheetApp.openById(ATTENDANCE_SPREADSHEET_ID);
+    if (!attSs) return map;
+
+    var empIdToName = {};
+    var staffSheet = attSs.getSheetByName("Staff Master") || attSs.getSheetByName("Staff_Master");
+    if (staffSheet && staffSheet.getLastRow() > 1) {
+      var sData = staffSheet.getDataRange().getValues();
+      var sHeaders = sData[0];
+      var idIdx = 0, nameIdx = 1;
+      for (var c = 0; c < sHeaders.length; c++) {
+        var hTxt = String(sHeaders[c] || "").trim().toUpperCase();
+        if (hTxt === "EMPLOYEE ID") idIdx = c;
+        if (hTxt === "NAME" || hTxt === "EMPLOYEE NAME" || hTxt === "STAFF NAME") nameIdx = c;
+      }
+      for (var r = 1; r < sData.length; r++) {
+        var eId = String(sData[r][idIdx] || "").trim().toUpperCase();
+        var eName = String(sData[r][nameIdx] || "").trim().toLowerCase();
+        if (eId && eName) empIdToName[eId] = eName;
+      }
+    }
+
+    var logSheet = attSs.getSheetByName("Attendance_Logs") || attSs.getSheetByName("Attendance Logs");
+    if (logSheet && logSheet.getLastRow() > 1) {
+      var lData = logSheet.getDataRange().getValues();
+      var lHeaders = lData[0];
+      var logIdCol = 1, logNameCol = -1, logTypeCol = 2;
+      for (var lc = 0; lc < lHeaders.length; lc++) {
+        var lh = String(lHeaders[lc] || "").replace(/_/g, " ").trim().toUpperCase();
+        if (lh === "EMPLOYEE ID") logIdCol = lc;
+        if (lh === "EMPLOYEE NAME") logNameCol = lc;
+        if (lh === "PUNCH TYPE" || lh === "ATTENDANCE TYPE") logTypeCol = lc;
+      }
+
+      var tz = Session.getScriptTimeZone();
+      for (var li = 1; li < lData.length; li++) {
+        var rawTs = lData[li][0];
+        var dObj = extractDateSafe(rawTs);
+        if (!dObj) continue;
+
+        var dateKey = Utilities.formatDate(dObj, tz, "dd/MM/yyyy");
+        var timeVal = Utilities.formatDate(dObj, tz, "hh:mm a");
+        var timeMs = dObj.getTime();
+
+        var rEmpId = String(lData[li][logIdCol] || "").trim().toUpperCase();
+        var rEmpName = (logNameCol !== -1) ? String(lData[li][logNameCol] || "").trim().toLowerCase() : "";
+        var staffLower = rEmpName || empIdToName[rEmpId] || "";
+        if (!staffLower) continue;
+
+        var pType = String(lData[li][logTypeCol] || "").trim().toUpperCase();
+        if (pType.indexOf("SHORT BREAK") !== -1) continue;
+
+        var mapKey = staffLower + "_" + dateKey;
+        if (!map[mapKey]) {
+          map[mapKey] = { punchIn: "", punchOut: "", inMs: 0, outMs: 0 };
+        }
+        if (pType === "PUNCH IN" || pType === "HALF DAY") {
+          if (!map[mapKey].inMs || timeMs < map[mapKey].inMs) {
+            map[mapKey].inMs = timeMs;
+            map[mapKey].punchIn = timeVal;
+          }
+        } else if (pType === "PUNCH OUT") {
+          if (!map[mapKey].outMs || timeMs > map[mapKey].outMs) {
+            map[mapKey].outMs = timeMs;
+            map[mapKey].punchOut = timeVal;
+          }
+        }
+      }
+    }
+  } catch (eAtt) {
+    Logger.log("getAttendancePunchMap_ note: " + eAtt.message);
+  }
+  _cachedAttPunchMap = map;
+  return map;
 }
