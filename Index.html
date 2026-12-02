@@ -1116,7 +1116,7 @@ window.loadAreasInBackground = function() {
                         </div>
                         <div class="fs-4 fw-black text-white my-0.5" id="kpiTravelAllowanceVal" style="line-height: 1.1;">₹0</div>
                         <div class="d-flex justify-content-between align-items-center text-white-50" style="font-size: 9px;">
-                          <span id="kpiTravelRateBadge">@ ₹3.50/KM</span>
+                          <span id="kpiTravelRateBadge">@ ₹2.50/KM</span>
                           <i class="bi bi-chevron-right text-white-50" style="font-size: 9px;"></i>
                         </div>
                       </div>
@@ -2457,7 +2457,7 @@ function updateFieldAttendanceHud(att) {
   if (elTxnSub) elTxnSub.innerText = txns + (txns === 1 ? ' order' : ' orders');
   if (elRevBadge) elRevBadge.innerText = txns + (txns === 1 ? ' Order' : ' Orders');
 
-  var travel = data.travel || { totalKm: 0, allowance: 0, ratePerKm: (globalDashboardData.rules && globalDashboardData.rules.kmRate) || 3.5, daysCount: 0, stopsCount: 0 };
+  var travel = data.travel || { totalKm: 0, allowance: 0, ratePerKm: (globalDashboardData.rules && globalDashboardData.rules.kmRate) || 2.5, daysCount: 0, stopsCount: 0 };
   var elTravelAllowance = document.getElementById('kpiTravelAllowanceVal');
   var elTravelKm = document.getElementById('kpiTravelKmBadge');
   var elTravelRate = document.getElementById('kpiTravelRateBadge');
@@ -2465,7 +2465,7 @@ function updateFieldAttendanceHud(att) {
 
   if (elTravelAllowance) elTravelAllowance.innerText = '₹' + (travel.allowance || 0).toLocaleString('en-IN');
   if (elTravelKm) elTravelKm.innerText = (travel.totalKm || 0).toFixed(1) + ' KM';
-  if (elTravelRate) elTravelRate.innerText = '@ ₹' + (travel.ratePerKm || 3.5).toFixed(2) + ' / KM';
+  if (elTravelRate) elTravelRate.innerText = '@ ₹' + (travel.ratePerKm || 2.5).toFixed(2) + ' / KM';
   if (elTravelSub) {
     if (periodKey === 'today' || periodKey === 'yesterday') {
       elTravelSub.innerHTML = (travel.stopsCount ? (travel.stopsCount + ' stops • HQ Round Trip') : '0 stops tracked') + ' <i class="bi bi-chevron-right"></i>';
@@ -2627,7 +2627,7 @@ function openTravelBreakdownModal() {
   if (!globalDashboardData) return;
   var period = currentKpiPeriod || 'today';
   var data = globalDashboardData[period] || {};
-  var travel = data.travel || { totalKm: 0, allowance: 0, ratePerKm: 3.5, stopsCount: 0, waypoints: [], dailyBreakdown: [] };
+  var travel = data.travel || { totalKm: 0, allowance: 0, ratePerKm: 2.5, stopsCount: 0, waypoints: [], dailyBreakdown: [] };
   
   var periodLabels = {
     today: 'Today (Roz ka)',
@@ -2648,7 +2648,7 @@ function openTravelBreakdownModal() {
   if (distEl) distEl.innerText = (travel.totalKm || 0).toFixed(1) + ' KM';
 
   var rateEl = document.getElementById('travelModalRate');
-  if (rateEl) rateEl.innerText = '₹' + (travel.ratePerKm || 3.5).toFixed(2) + ' / KM';
+  if (rateEl) rateEl.innerText = '₹' + (travel.ratePerKm || 2.5).toFixed(2) + ' / KM';
 
   var allwEl = document.getElementById('travelModalAllowance');
   if (allwEl) allwEl.innerText = '₹' + (travel.allowance || 0).toLocaleString('en-IN');
@@ -5207,7 +5207,7 @@ window.computeRouteCoverageHelper = computeRouteCoverageHelper;
           <div class="col-4">
             <div class="p-2 border rounded-3 bg-light">
               <div class="small text-muted" style="font-size: 10px;">RATE / KM</div>
-              <div class="fw-black text-secondary fs-5" id="travelModalRate">₹3.50</div>
+              <div class="fw-black text-secondary fs-5" id="travelModalRate">₹2.50</div>
             </div>
           </div>
           <div class="col-4">
