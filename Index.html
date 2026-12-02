@@ -1619,6 +1619,7 @@ try {
 
 if (embeddedDealersData && embeddedDealersData.grouped && Object.keys(embeddedDealersData.grouped).length > 0) {
   window.cachedAreasData = embeddedDealersData;
+  window._lastDealersRefreshTs = Date.now();
   try {
     localStorage.setItem('ym_all_dealers_cache', JSON.stringify(embeddedDealersData));
   } catch(e) {}
@@ -1643,18 +1644,30 @@ function populateAreasSync() {
   });
 }
 
-function initFastDealersPreload() {
+function initFastDealersPreload(forceRefresh) {
   try {
-    if (window.cachedAreasData && window.cachedAreasData.areas && window.cachedAreasData.areas.length > 0) {
+    var hasCache = (window.cachedAreasData && window.cachedAreasData.areas && window.cachedAreasData.areas.length > 0);
+    if (hasCache) {
       populateAreasSync();
+    }
+    var now = Date.now();
+    if (!forceRefresh && hasCache && window._lastDealersRefreshTs && (now - window._lastDealersRefreshTs < 60000)) {
       return;
     }
     if (typeof google !== 'undefined' && google.script && google.script.run) {
+      window._lastDealersRefreshTs = now;
       google.script.run
         .withSuccessHandler(function(res) {
-          if (res && res.grouped) {
+          if (res && res.grouped && Object.keys(res.grouped).length > 0) {
             window.cachedAreasData = res;
+            try { localStorage.setItem('ym_all_dealers_cache', JSON.stringify(res)); } catch(eLs) {}
             populateAreasSync();
+            var curArea = document.getElementById('area') ? document.getElementById('area').value : '';
+            if (curArea && res.grouped[curArea]) {
+              currentAreaDealers = res.grouped[curArea];
+              var curDealer = document.getElementById('dealerName') ? document.getElementById('dealerName').value : '';
+              if (curDealer && typeof checkDealerDetails === 'function') checkDealerDetails(true);
+            }
           }
         })
         .withFailureHandler(function() {})
@@ -1778,7 +1791,9 @@ function openVisitForm() {
   } catch(ePop) { console.warn("populateAreasSync warning:", ePop); }
   
   try {
-    if (!window.cachedAreasData || !window.cachedAreasData.areas || window.cachedAreasData.areas.length === 0) {
+    if (typeof initFastDealersPreload === 'function') {
+      initFastDealersPreload(false);
+    } else if (!window.cachedAreasData || !window.cachedAreasData.areas || window.cachedAreasData.areas.length === 0) {
       if (typeof loadAreasInBackground === 'function') {
         loadAreasInBackground();
       }
@@ -2993,7 +3008,7 @@ function renderRouteCoverageCard(dashboardData, activeAreaOverride) {
                   '</div>' +
                   '<div class="d-flex justify-content-between align-items-center">' +
                     '<span class="text-secondary fw-semibold"><i class="bi bi-pie-chart-fill" style="color:#7c3aed;"></i> Quarter:</span>' +
-                    '<span class="fw-bold text-dark">₹' + qtrAch.toLocaleString('en-IN') + ' / ₹' + qtrTgt.toLocaleString('en-IN') + ' <span class="badge ' + qtrBadgeClass + ' ms-0.5" style="font-size: 9px;">' + qtrPct + '%</span></span>' +
+                    '<span class="fw-bold text-dark">���' + qtrAch.toLocaleString('en-IN') + ' / ₹' + qtrTgt.toLocaleString('en-IN') + ' <span class="badge ' + qtrBadgeClass + ' ms-0.5" style="font-size: 9px;">' + qtrPct + '%</span></span>' +
                   '</div>' +
                   likelihoodHtml +
                 '</div>' +
@@ -4274,6 +4289,34 @@ function loadDealers() {
       opt.textContent = d.name;
       sel.appendChild(opt);
     });
+    // Silently refresh live Outstanding dues & GPS locks for this area in background
+    if (!window._areaRefreshTs) window._areaRefreshTs = {};
+    var nowMs = Date.now();
+    if ((!window._areaRefreshTs[area] || nowMs - window._areaRefreshTs[area] > 30000) && typeof google !== 'undefined' && google.script && google.script.run) {
+      window._areaRefreshTs[area] = nowMs;
+      google.script.run
+        .withSuccessHandler(function(freshDealers) {
+          if (Array.isArray(freshDealers) && freshDealers.length > 0) {
+            if (window.cachedAreasData && window.cachedAreasData.grouped) {
+              window.cachedAreasData.grouped[area] = freshDealers;
+              try { localStorage.setItem('ym_all_dealers_cache', JSON.stringify(window.cachedAreasData)); } catch(eL) {}
+            }
+            var activeArea = document.getElementById('area') ? document.getElementById('area').value : '';
+            if (activeArea === area) {
+              currentAreaDealers = freshDealers;
+              var selEl = document.getElementById('dealerName');
+              var selectedDealer = selEl ? selEl.value : '';
+              if (selectedDealer) {
+                var freshD = freshDealers.find(function(x) { return x.name === selectedDealer; });
+                if (freshD && typeof renderDealerDuesAlert_ === 'function') {
+                  renderDealerDuesAlert_(document.getElementById('duesAlert'), freshD.billPending, freshD.cashPending);
+                }
+              }
+            }
+          }
+        })
+        .getDealersByArea(area);
+    }
     return; // Synchronous exit: NEVER shows 'Loading Dealers...'!
   }
 
@@ -4307,7 +4350,29 @@ function loadDealers() {
     .getDealersByArea(area);
 }
 
-function checkDealerDetails() {
+function renderDealerDuesAlert_(alertBox, billAmtRaw, cashAmtRaw) {
+  if (!alertBox) return;
+  var billAmt = parseFloat(billAmtRaw) || 0;
+  var cashAmt = parseFloat(cashAmtRaw) || 0;
+  if (billAmt !== 0 || cashAmt !== 0) {
+    var msg = "⚠️ <b>Pending Dues:</b><br>";
+    if (billAmt !== 0) {
+      msg += "📄 Bill: &#8377;" + Math.abs(billAmt).toLocaleString('en-IN') + (billAmt < 0 ? " (Cr)<br>" : " <br>");
+    }
+    if (cashAmt !== 0) {
+      msg += "💵 Cash: &#8377;" + Math.abs(cashAmt).toLocaleString('en-IN') + (cashAmt < 0 ? " (Cr)" : "");
+    }
+    alertBox.innerHTML = msg;
+    alertBox.className = "alert alert-warning mt-2 py-2 text-dark border-warning shadow-sm";
+    alertBox.style.display = 'block';
+  } else {
+    alertBox.innerHTML = "✅ <b>No Pending Dues</b>";
+    alertBox.className = "alert alert-success mt-2 py-1";
+    alertBox.style.display = 'block';
+  }
+}
+
+function checkDealerDetails(skipLiveDuesFetch) {
   var dealerName = document.getElementById('dealerName').value;
   var alertBox = document.getElementById('duesAlert'); 
   var nav = document.getElementById('navBtn');
@@ -4333,25 +4398,30 @@ function checkDealerDetails() {
   }) : null;
   
   if (dealer) {
-    // 1. Dues Alert
-    var billAmt = parseFloat(dealer.billPending) || 0;
-    var cashAmt = parseFloat(dealer.cashPending) || 0;
-    
-    if (billAmt !== 0 || cashAmt !== 0) { 
-      var msg = "⚠️ <b>Pending Dues:</b><br>";
-      if (billAmt !== 0) {
-        msg += "📄 Bill: &#8377;" + Math.abs(billAmt).toLocaleString('en-IN') + (billAmt < 0 ? " (Cr)<br>" : " <br>");
-      }
-      if (cashAmt !== 0) {
-        msg += "💵 Cash: &#8377;" + Math.abs(cashAmt).toLocaleString('en-IN') + (cashAmt < 0 ? " (Cr)" : "");
-      }
-      alertBox.innerHTML = msg; 
-      alertBox.className = "alert alert-warning mt-2 py-2 text-dark border-warning shadow-sm"; 
-      alertBox.style.display = 'block'; 
-    } else { 
-      alertBox.innerHTML = "✅ <b>No Pending Dues</b>"; 
-      alertBox.className = "alert alert-success mt-2 py-1"; 
-      alertBox.style.display = 'block';
+    // 1. Dues Alert (Instant cached display + live Outstanding sheet verification)
+    renderDealerDuesAlert_(alertBox, dealer.billPending, dealer.cashPending);
+    if (!skipLiveDuesFetch && typeof google !== 'undefined' && google.script && google.script.run) {
+      (function(reqDealer) {
+        google.script.run
+          .withSuccessHandler(function(res) {
+            if (!res || !res.success) return;
+            var curDealerSel = document.getElementById('dealerName') ? document.getElementById('dealerName').value : '';
+            if (curDealerSel !== reqDealer) return;
+            dealer.billPending = res.billPending || 0;
+            dealer.cashPending = res.cashPending || 0;
+            var curAreaSel = document.getElementById('area') ? document.getElementById('area').value : '';
+            if (window.cachedAreasData && window.cachedAreasData.grouped && window.cachedAreasData.grouped[curAreaSel]) {
+              var cachedD = window.cachedAreasData.grouped[curAreaSel].find(function(x) { return x.name === reqDealer; });
+              if (cachedD) {
+                cachedD.billPending = dealer.billPending;
+                cachedD.cashPending = dealer.cashPending;
+                try { localStorage.setItem('ym_all_dealers_cache', JSON.stringify(window.cachedAreasData)); } catch(eL2) {}
+              }
+            }
+            renderDealerDuesAlert_(document.getElementById('duesAlert'), dealer.billPending, dealer.cashPending);
+          })
+          .getDealerLiveDues(reqDealer);
+      })(dealerName);
     }
     
     var isLocked = !!(dealer.isLocked && dealer.lat && dealer.lng);
