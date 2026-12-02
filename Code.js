@@ -125,8 +125,7 @@ function doGet(e) {
       var sOut = getSheetSafely("Outstanding");
       var outSample = [];
       if (sOut) {
-        var oVals = sOut.getDataRange().getValues();
-        for (var oi = 0; oi < Math.min(5, oVals.length); oi++) outSample.push(oVals[oi]);
+        outSample = sOut.getDataRange().getValues().slice(0, 3);
       }
       return ContentService.createTextOutput(JSON.stringify({
         outstandingRows: sOut ? sOut.getLastRow() : 0,
@@ -2893,7 +2892,7 @@ function generateMorningBriefing(areaName) {
   
   var nl = "\n";
   var report = "━━━━━━━━━━━━━━━━━━━" + nl;
-  report += "🌅 *MORNING ROUTE PLAN* 🌅" + nl;
+  report += "🌅 *MORNING ROUTE PLAN* ���" + nl;
   report += "━━━━━━━━━━━━━━━━━━━" + nl;
   report += "• *Area:* " + areaClean + nl;
   report += "👤 *Staff:* " + staffName + nl;
@@ -2930,7 +2929,7 @@ function generateMorningBriefing(areaName) {
   }
   report += nl + "📄 *Full PDF List:* " + nl + pdfUrl + nl;
   
-  report += "━━━━━━━━━━━━━━━━━━━" + nl;
+  report += "━━━━��━━━━━━━━━━━━━━" + nl;
   
   report += "🚀 *TOP 5 VIP (POTENTIAL & TARGET)*" + nl;
   var topVips = vips.slice(0, 5);
@@ -2969,7 +2968,7 @@ function generateMorningBriefing(areaName) {
      report += "No stock outs reported." + nl; 
   }
   
-  report += "━━━━━━━━━━━━━━━━━━━━" + nl;
+  report += "━━━━━━━━━━━━━���━━━━━━" + nl;
   report += "🔥 *Faad do aaj market!* 🔥";
   
   return encodeURIComponent(report);
@@ -4120,18 +4119,23 @@ function calculate6PillarMonthlyIncentives(staffName, targetDate) {
 
 
 // =====================================================================
-// OUTSTANDING & LIVE DUES HELPERS
+// OUTSTANDING & LIVE DUES HELPERS (Tally Bill + Cash/VNV Dynamic Parser)
 // =====================================================================
 function normalizeDealerKey_(name) {
   return String(name || "").trim().replace(/\s+/g, " ").toUpperCase();
 }
 
 function parseDuesAmount_(rawVal) {
+  if (typeof rawVal === "number") return isNaN(rawVal) ? 0 : rawVal;
   var s = String(rawVal || "").trim();
   if (!s) return 0;
-  var num = parseFloat(s.replace(/[^0-9.]/g, "")) || 0;
-  var isCr = s.toUpperCase().indexOf("CR") !== -1 || s.indexOf("-") === 0;
-  return isCr ? -num : num;
+  // Strictly accept numeric / Tally Dr/Cr format (prevents matching dates like "1-Apr-26 to 2-Dec-26")
+  var m = s.match(/^(-?[\d,]+(?:\.\d+)?)\s*(dr|cr)?$/i);
+  if (!m) return 0;
+  var num = parseFloat(m[1].replace(/,/g, "")) || 0;
+  var tag = (m[2] || "").toUpperCase();
+  if (tag === "CR") num = -Math.abs(num);
+  return num;
 }
 
 function buildOutstandingMaps_() {
@@ -4143,21 +4147,53 @@ function buildOutstandingMaps_() {
     if (outSheet) {
       var outData = outSheet.getDataRange().getValues();
       if (outData.length > 0) hasRows = true;
-      for (var r = 0; r < outData.length; r++) {
-        var bName = normalizeDealerKey_(outData[r][0]);
-        var bVal = String(outData[r][1] || "").trim();
-        if (bName && bVal && bName !== "PARTY NAME" && bName !== "PARTICULARS" && bName !== "DEALER NAME" && bName !== "ROW LABELS") {
-          var cleanB = parseDuesAmount_(bVal);
-          if (cleanB !== 0 || !(bName in billMap)) {
-            billMap[bName] = cleanB;
+
+      // Dynamically detect Left (Bill) and Right (Cash/VNV) Particulars columns & start rows
+      var billNameCol = 0, billValCol = 1, billStartRow = 0;
+      var cashNameCol = 3, cashValCol = 4, cashStartRow = 0;
+
+      for (var h = 0; h < Math.min(25, outData.length); h++) {
+        for (var c = 0; c < outData[h].length; c++) {
+          var cellTxt = String(outData[h][c] || "").trim().toUpperCase();
+          if (cellTxt === "PARTICULARS") {
+            if (c <= 1) {
+              billNameCol = c;
+              billValCol = c + 1;
+              billStartRow = h + 1;
+            } else {
+              cashNameCol = c;
+              cashValCol = c + 1;
+              cashStartRow = h + 1;
+            }
           }
         }
-        var cName = normalizeDealerKey_(outData[r][4]);
-        var cVal = String(outData[r][5] || "").trim();
-        if (cName && cVal && cName !== "PARTY NAME" && cName !== "PARTICULARS" && cName !== "DEALER NAME" && cName !== "ROW LABELS") {
-          var cleanC = parseDuesAmount_(cVal);
-          if (cleanC !== 0 || !(cName in cashMap)) {
-            cashMap[cName] = cleanC;
+      }
+
+      var skipNames = {
+        "PARTICULARS": 1, "PARTY NAME": 1, "DEALER NAME": 1, "ROW LABELS": 1,
+        "SUNDRY DEBTORS": 1, "GROUP OUTSTANDINGS": 1, "PENDING BILLS": 1,
+        "TOTAL": 1, "GRAND TOTAL": 1, "CLOSING BALANCE": 1
+      };
+
+      for (var r = 0; r < outData.length; r++) {
+        if (r >= billStartRow && outData[r].length > billValCol) {
+          var bName = normalizeDealerKey_(outData[r][billNameCol]);
+          var bRaw = outData[r][billValCol];
+          if (bName && !skipNames[bName] && bName.indexOf("YASH MARKETING") !== 0 && bName.indexOf("CONTACT :") !== 0) {
+            var cleanB = parseDuesAmount_(bRaw);
+            if (cleanB !== 0) {
+              billMap[bName] = cleanB;
+            }
+          }
+        }
+        if (r >= cashStartRow && outData[r].length > cashValCol) {
+          var cName = normalizeDealerKey_(outData[r][cashNameCol]);
+          var cRaw = outData[r][cashValCol];
+          if (cName && !skipNames[cName] && cName.indexOf("YASH MARKETING") !== 0 && cName.indexOf("CONTACT :") !== 0) {
+            var cleanC = parseDuesAmount_(cRaw);
+            if (cleanC !== 0) {
+              cashMap[cName] = cleanC;
+            }
           }
         }
       }
@@ -4175,7 +4211,7 @@ function getDealerLiveDues(dealerName) {
     var maps = buildOutstandingMaps_();
     var billPending = maps.billMap[key] || 0;
     var cashPending = maps.cashMap[key] || 0;
-    if (!maps.hasRows || (billPending === 0 && cashPending === 0 && !maps.hasRows)) {
+    if (!maps.hasRows) {
       var dm = getSheetSafely("Dealer Master");
       if (dm) {
         var data = dm.getDataRange().getValues();
