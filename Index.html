@@ -4502,7 +4502,7 @@ function checkDealerDetails(skipLiveDuesFetch) {
             }
             renderDealerDuesAlert_(document.getElementById('duesAlert'), dealer.billPending, dealer.cashPending);
           })
-          .getDealerLiveDues(reqDealer);
+          .getDealerLiveDues(reqDealer, document.getElementById('area') ? document.getElementById('area').value : '');
       })(dealerName);
     }
     
