@@ -2300,10 +2300,11 @@ function getDealersByArea(area) {
         var finalLng = hasLocked ? gpsInfo.lng : null;
         var finalRadius = (gpsInfo && gpsInfo.radius) ? Math.max(DEFAULT_GEOFENCE_RADIUS_METERS || 100, gpsInfo.radius) : (DEFAULT_GEOFENCE_RADIUS_METERS || 100);
 
+        var smartDues = lookupDealerDues_(dName, area, outMaps);
         dealers.push({ 
           name: dName, 
-          billPending: billMap[searchKey] || 0, 
-          cashPending: cashMap[searchKey] || 0, 
+          billPending: smartDues.billPending, 
+          cashPending: smartDues.cashPending, 
           gps: finalGps,
           isLocked: !!hasLocked,
           lat: finalLat,
@@ -3422,10 +3423,11 @@ function getAllDealersGroupedByArea() {
         var finalLng = hasLocked ? gpsInfo.lng : null;
         var finalRadius = (gpsInfo && gpsInfo.radius) ? Math.max(DEFAULT_GEOFENCE_RADIUS_METERS || 100, gpsInfo.radius) : (DEFAULT_GEOFENCE_RADIUS_METERS || 100);
 
+        var smartDuesG = lookupDealerDues_(dName, dArea, outMaps);
         grouped[dArea].push({
           name: dName,
-          billPending: billMap[searchKey] || 0,
-          cashPending: cashMap[searchKey] || 0,
+          billPending: smartDuesG.billPending,
+          cashPending: smartDuesG.cashPending,
           gps: finalGps,
           isLocked: !!hasLocked,
           lat: finalLat,
@@ -4149,17 +4151,39 @@ function calculate6PillarMonthlyIncentives(staffName, targetDate) {
 
 
 // =====================================================================
-// OUTSTANDING & LIVE DUES HELPERS (Tally Bill + Cash/VNV Dynamic Parser)
+// OUTSTANDING & LIVE DUES HELPERS (Tally Bill + Cash/VNV Smart Matcher)
 // =====================================================================
 function normalizeDealerKey_(name) {
   return String(name || "").trim().replace(/\s+/g, " ").toUpperCase();
+}
+
+function canonDealerStr_(name) {
+  var s = String(name || "").toUpperCase();
+  s = s.replace(/\([^)]*\)/g, " "); // strip parentheticals like ( Hira Palace )
+  s = s.replace(/[&.,\-/]+/g, " ");
+  s = s.replace(/\s+/g, " ").trim();
+  if (!s) return "";
+  s = s.replace(/\bSAVEDI\b/g, "SAWEDI")
+       .replace(/\bBAZAAR\b/g, "BAZAR")
+       .replace(/\bBAJAR\b/g, "BAZAR")
+       .replace(/\bSHOPEE\b/g, "SHOP")
+       .replace(/\bSHOPPE\b/g, "SHOP")
+       .replace(/\bSHOPI\b/g, "SHOP")
+       .replace(/\bMOBILES\b/g, "MOBILE")
+       .replace(/\bELECTRONICS\b/g, "ELECTRONIC")
+       .replace(/\bENTERPRISES\b/g, "ENTERPRISE")
+       .replace(/\bCOMMUNICATIONS\b/g, "COMM")
+       .replace(/\bCOMMUNICATION\b/g, "COMM")
+       .replace(/\bCOMMUTATION\b/g, "COMM")
+       .replace(/\bCHWK\b/g, "CHOWK")
+       .replace(/\bAND\b/g, " ");
+  return s.replace(/\s+/g, " ").trim();
 }
 
 function parseDuesAmount_(rawVal) {
   if (typeof rawVal === "number") return isNaN(rawVal) ? 0 : rawVal;
   var s = String(rawVal || "").trim();
   if (!s) return 0;
-  // Strictly accept numeric / Tally Dr/Cr format (prevents matching dates like "1-Apr-26 to 2-Dec-26")
   var m = s.match(/^(-?[\d,]+(?:\.\d+)?)\s*(dr|cr)?$/i);
   if (!m) return 0;
   var num = parseFloat(m[1].replace(/,/g, "")) || 0;
@@ -4171,14 +4195,20 @@ function parseDuesAmount_(rawVal) {
 function buildOutstandingMaps_() {
   var billMap = {};
   var cashMap = {};
+  var canonBill = {};
+  var canonCash = {};
+  var billEntries = [];
+  var cashEntries = [];
+  var claimedBill = {};
+  var claimedCash = {};
   var hasRows = false;
+
   try {
     var outSheet = getSheetSafely("Outstanding");
     if (outSheet) {
       var outData = outSheet.getDataRange().getValues();
       if (outData.length > 0) hasRows = true;
 
-      // Dynamically detect Left (Bill) and Right (Cash/VNV) Particulars columns & start rows
       var billNameCol = 0, billValCol = 1, billStartRow = 0;
       var cashNameCol = 3, cashValCol = 4, cashStartRow = 0;
 
@@ -4187,13 +4217,9 @@ function buildOutstandingMaps_() {
           var cellTxt = String(outData[h][c] || "").trim().toUpperCase();
           if (cellTxt === "PARTICULARS") {
             if (c <= 1) {
-              billNameCol = c;
-              billValCol = c + 1;
-              billStartRow = h + 1;
+              billNameCol = c; billValCol = c + 1; billStartRow = h + 1;
             } else {
-              cashNameCol = c;
-              cashValCol = c + 1;
-              cashStartRow = h + 1;
+              cashNameCol = c; cashValCol = c + 1; cashStartRow = h + 1;
             }
           }
         }
@@ -4213,6 +4239,11 @@ function buildOutstandingMaps_() {
             var cleanB = parseDuesAmount_(bRaw);
             if (cleanB !== 0) {
               billMap[bName] = cleanB;
+              var bc = canonDealerStr_(bName);
+              if (bc) {
+                canonBill[bc] = cleanB;
+                billEntries.push({ key: bName, canon: bc, words: bc.split(" "), val: cleanB });
+              }
             }
           }
         }
@@ -4223,7 +4254,35 @@ function buildOutstandingMaps_() {
             var cleanC = parseDuesAmount_(cRaw);
             if (cleanC !== 0) {
               cashMap[cName] = cleanC;
+              var cc = canonDealerStr_(cName);
+              if (cc) {
+                canonCash[cc] = cleanC;
+                cashEntries.push({ key: cName, canon: cc, words: cc.split(" "), val: cleanC });
+              }
             }
+          }
+        }
+      }
+    }
+
+    // Pre-mark all exact and canonical matches claimed by Dealer Master so fuzzy matching won't steal them
+    var dmSheet = getSheetSafely("Dealer Master");
+    if (dmSheet) {
+      var dmData = dmSheet.getDataRange().getValues();
+      for (var d = 1; d < dmData.length; d++) {
+        var dn = normalizeDealerKey_(dmData[d][1]);
+        if (!dn) continue;
+        var dc = canonDealerStr_(dn);
+        if (dn in billMap) claimedBill[dn] = true;
+        if (dc && (dc in canonBill)) {
+          for (var be = 0; be < billEntries.length; be++) {
+            if (billEntries[be].canon === dc) claimedBill[billEntries[be].key] = true;
+          }
+        }
+        if (dn in cashMap) claimedCash[dn] = true;
+        if (dc && (dc in canonCash)) {
+          for (var ce = 0; ce < cashEntries.length; ce++) {
+            if (cashEntries[ce].canon === dc) claimedCash[cashEntries[ce].key] = true;
           }
         }
       }
@@ -4231,29 +4290,113 @@ function buildOutstandingMaps_() {
   } catch (eOut) {
     Logger.log("Error in buildOutstandingMaps_: " + eOut.message);
   }
-  return { billMap: billMap, cashMap: cashMap, hasRows: hasRows };
+
+  return {
+    billMap: billMap,
+    cashMap: cashMap,
+    canonBill: canonBill,
+    canonCash: canonCash,
+    billEntries: billEntries,
+    cashEntries: cashEntries,
+    claimedBill: claimedBill,
+    claimedCash: claimedCash,
+    hasRows: hasRows
+  };
 }
 
-function getDealerLiveDues(dealerName) {
+function findSmartEntryAmount_(dName, dArea, exactMap, canonMap, entries, claimedMap) {
+  var exactKey = normalizeDealerKey_(dName);
+  if (!exactKey) return 0;
+  if (exactKey in exactMap) return exactMap[exactKey];
+
+  var dc = canonDealerStr_(exactKey);
+  if (!dc) return 0;
+  if (dc in canonMap) return canonMap[dc];
+
+  var dmWords = dc.split(" ").filter(function(w) { return w.length >= 2; });
+  if (dmWords.length < 2 && !(dmWords.length === 1 && dmWords[0].length >= 7)) {
+    return 0;
+  }
+
+  var areaCanon = canonDealerStr_(dArea || "");
+  var areaWords = areaCanon ? areaCanon.split(" ").filter(function(w) { return w.length >= 3; }) : [];
+  var bestScore = 0;
+  var bestVal = 0;
+
+  for (var i = 0; i < entries.length; i++) {
+    var ent = entries[i];
+    if (claimedMap && claimedMap[ent.key]) continue;
+
+    // 1. Strict prefix match: e.g. "GAJVAKRA MOBILE" -> "GAJVAKRA MOBILE SAWEDI JIO MART"
+    var isPrefix = (ent.canon.indexOf(dc + " ") === 0);
+    var isReversePrefix = (dc.indexOf(ent.canon + " ") === 0 && ent.words.length >= 2);
+    var score = 0;
+
+    if (isPrefix) {
+      score = 100 + dc.length;
+    } else if (isReversePrefix) {
+      score = 80 + ent.canon.length;
+    } else if (dmWords.length >= 2 && ent.words.length >= 2 && dmWords[0] === ent.words[0] && dmWords[0].length >= 5) {
+      // First distinctive shop word matches + majority of words overlap (e.g., "Gajanan mobile electronic Sonai" vs "Gajanan Mobile Sonai")
+      var hitCount = 0;
+      for (var w = 0; w < dmWords.length; w++) {
+        if (ent.words.indexOf(dmWords[w]) !== -1) hitCount++;
+      }
+      var minRequired = Math.min(dmWords.length, ent.words.length);
+      if (hitCount >= 2 && hitCount >= minRequired) {
+        score = 60 + hitCount * 5;
+      }
+    }
+
+    if (score > 0 && areaWords.length > 0) {
+      for (var aw = 0; aw < areaWords.length; aw++) {
+        if (ent.words.indexOf(areaWords[aw]) !== -1) {
+          score += 20; // Area confirmation bonus
+          break;
+        }
+      }
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestVal = ent.val;
+    }
+  }
+  return bestScore > 0 ? bestVal : 0;
+}
+
+function lookupDealerDues_(dName, dArea, outMaps) {
+  if (!outMaps) outMaps = buildOutstandingMaps_();
+  var b = findSmartEntryAmount_(dName, dArea, outMaps.billMap, outMaps.canonBill, outMaps.billEntries, outMaps.claimedBill);
+  var c = findSmartEntryAmount_(dName, dArea, outMaps.cashMap, outMaps.canonCash, outMaps.cashEntries, outMaps.claimedCash);
+  return { billPending: b, cashPending: c };
+}
+
+function getDealerLiveDues(dealerName, areaName) {
   try {
     var key = normalizeDealerKey_(dealerName);
     if (!key) return { success: false, billPending: 0, cashPending: 0 };
     var maps = buildOutstandingMaps_();
-    var billPending = maps.billMap[key] || 0;
-    var cashPending = maps.cashMap[key] || 0;
-    if (!maps.hasRows) {
-      var dm = getSheetSafely("Dealer Master");
-      if (dm) {
-        var data = dm.getDataRange().getValues();
-        for (var i = 1; i < data.length; i++) {
-          if (normalizeDealerKey_(data[i][1]) === key) {
-            billPending = parseDuesAmount_(data[i][5]);
-            cashPending = parseDuesAmount_(data[i][6]);
-            break;
-          }
+    var resolvedArea = areaName || "";
+    var dmBillFallback = 0, dmCashFallback = 0;
+
+    var dm = getSheetSafely("Dealer Master");
+    if (dm && (!resolvedArea || !maps.hasRows)) {
+      var data = dm.getDataRange().getValues();
+      for (var i = 1; i < data.length; i++) {
+        if (normalizeDealerKey_(data[i][1]) === key) {
+          if (!resolvedArea) resolvedArea = String(data[i][2] || "").trim();
+          dmBillFallback = parseDuesAmount_(data[i][5]);
+          dmCashFallback = parseDuesAmount_(data[i][6]);
+          break;
         }
       }
     }
+
+    var dues = lookupDealerDues_(dealerName, resolvedArea, maps);
+    var billPending = maps.hasRows ? dues.billPending : dmBillFallback;
+    var cashPending = maps.hasRows ? dues.cashPending : dmCashFallback;
+
     return {
       success: true,
       dealerName: dealerName,
@@ -4263,109 +4406,4 @@ function getDealerLiveDues(dealerName) {
   } catch (err) {
     return { success: false, error: err.message, billPending: 0, cashPending: 0 };
   }
-}
-
-
-// =====================================================================
-// ATTENDANCE PUNCH-IN / PUNCH-OUT BRIDGE (Reads Attendance_Logs)
-// =====================================================================
-var ATTENDANCE_SPREADSHEET_ID = "1ZpvENHxTp_4_QEfc0IUzU5RJL-ZiwxmfxZNM178U7AA";
-var _cachedAttPunchMap = null;
-
-function parseFullTimestampSafe_(rawTs) {
-  if (!rawTs) return null;
-  if (rawTs instanceof Date) return isNaN(rawTs.getTime()) ? null : rawTs;
-  var s = String(rawTs).trim();
-  if (!s) return null;
-  var dm = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(AM|PM))?)?$/i);
-  if (dm) {
-    var hr = parseInt(dm[4] || "0", 10);
-    var mn = parseInt(dm[5] || "0", 10);
-    var sc = parseInt(dm[6] || "0", 10);
-    var ap = (dm[7] || "").toUpperCase();
-    if (ap === "PM" && hr < 12) hr += 12;
-    if (ap === "AM" && hr === 12) hr = 0;
-    return new Date(parseInt(dm[3], 10), parseInt(dm[2], 10) - 1, parseInt(dm[1], 10), hr, mn, sc);
-  }
-  var d = new Date(s);
-  return isNaN(d.getTime()) ? null : d;
-}
-
-function getAttendancePunchMap_() {
-  if (_cachedAttPunchMap) return _cachedAttPunchMap;
-  var map = {};
-  try {
-    var attSs = SpreadsheetApp.openById(ATTENDANCE_SPREADSHEET_ID);
-    if (!attSs) return map;
-
-    var empIdToName = {};
-    var staffSheet = attSs.getSheetByName("Staff Master") || attSs.getSheetByName("Staff_Master");
-    if (staffSheet && staffSheet.getLastRow() > 1) {
-      var sData = staffSheet.getDataRange().getValues();
-      var sHeaders = sData[0];
-      var idIdx = 0, nameIdx = 1;
-      for (var c = 0; c < sHeaders.length; c++) {
-        var hTxt = String(sHeaders[c] || "").trim().toUpperCase();
-        if (hTxt === "EMPLOYEE ID") idIdx = c;
-        if (hTxt === "NAME" || hTxt === "EMPLOYEE NAME" || hTxt === "STAFF NAME") nameIdx = c;
-      }
-      for (var r = 1; r < sData.length; r++) {
-        var eId = String(sData[r][idIdx] || "").trim().toUpperCase();
-        var eName = String(sData[r][nameIdx] || "").trim().toLowerCase();
-        if (eId && eName) empIdToName[eId] = eName;
-      }
-    }
-
-    var logSheet = attSs.getSheetByName("Attendance_Logs") || attSs.getSheetByName("Attendance Logs");
-    if (logSheet && logSheet.getLastRow() > 1) {
-      var lData = logSheet.getDataRange().getValues();
-      var lHeaders = lData[0];
-      var logIdCol = 1, logNameCol = -1, logTypeCol = 2;
-      for (var lc = 0; lc < lHeaders.length; lc++) {
-        var lh = String(lHeaders[lc] || "").replace(/_/g, " ").trim().toUpperCase();
-        if (lh === "EMPLOYEE ID") logIdCol = lc;
-        if (lh === "EMPLOYEE NAME") logNameCol = lc;
-        if (lh === "PUNCH TYPE" || lh === "ATTENDANCE TYPE") logTypeCol = lc;
-      }
-
-      var tz = Session.getScriptTimeZone();
-      for (var li = 1; li < lData.length; li++) {
-        var rawTs = lData[li][0];
-        var dObj = parseFullTimestampSafe_(rawTs);
-        if (!dObj) continue;
-
-        var dateKey = Utilities.formatDate(dObj, tz, "dd/MM/yyyy");
-        var timeVal = Utilities.formatDate(dObj, tz, "hh:mm a");
-        var timeMs = dObj.getTime();
-
-        var rEmpId = String(lData[li][logIdCol] || "").trim().toUpperCase();
-        var rEmpName = (logNameCol !== -1) ? String(lData[li][logNameCol] || "").trim().toLowerCase() : "";
-        var staffLower = rEmpName || empIdToName[rEmpId] || "";
-        if (!staffLower) continue;
-
-        var pType = String(lData[li][logTypeCol] || "").trim().toUpperCase();
-        if (pType.indexOf("SHORT BREAK") !== -1) continue;
-
-        var mapKey = staffLower + "_" + dateKey;
-        if (!map[mapKey]) {
-          map[mapKey] = { punchIn: "", punchOut: "", inMs: 0, outMs: 0 };
-        }
-        if (pType === "PUNCH IN" || pType === "HALF DAY") {
-          if (!map[mapKey].inMs || timeMs < map[mapKey].inMs) {
-            map[mapKey].inMs = timeMs;
-            map[mapKey].punchIn = timeVal;
-          }
-        } else if (pType === "PUNCH OUT") {
-          if (!map[mapKey].outMs || timeMs > map[mapKey].outMs) {
-            map[mapKey].outMs = timeMs;
-            map[mapKey].punchOut = timeVal;
-          }
-        }
-      }
-    }
-  } catch (eAtt) {
-    Logger.log("getAttendancePunchMap_ note: " + eAtt.message);
-  }
-  _cachedAttPunchMap = map;
-  return map;
 }
