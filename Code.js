@@ -159,9 +159,8 @@ function doGet(e) {
       })).setMimeType(ContentService.MimeType.JSON);
     }
   }
-  try { getOrCreateDealerLocationGpsSheet(); getOrCreateLiveTrackingSheet(); } catch(eInit) {}
-
   var template = HtmlService.createTemplateFromFile('Index');
+  var reqRoleUpper = (e && e.parameter && e.parameter.role) ? String(e.parameter.role).trim().toUpperCase() : "";
   
   if (e && e.parameter && (e.parameter.empId || e.parameter.role)) {
     template.empId = e.parameter.empId || "";
@@ -173,11 +172,16 @@ function doGet(e) {
     template.name = "";
   }
   
-    // PRE-EMBED ALL DEALERS DIRECTLY INTO HTML TEMPLATE FOR 0-SECOND CLIENT SWITCH
-  try {
-    template.allDealersJson = JSON.stringify(getAllDealersGroupedByArea());
-  } catch(errGroup) {
+  // PRE-EMBED ALL DEALERS FOR FIELD SALES STAFF (skip for CEO/MIS/Manager so their dashboard boots in <1s)
+  var isMgmtRole = (reqRoleUpper === "CEO" || reqRoleUpper === "OWNER" || reqRoleUpper === "OWNER 2" || reqRoleUpper === "MIS" || reqRoleUpper === "MANAGER");
+  if (isMgmtRole) {
     template.allDealersJson = JSON.stringify({ areas: [], grouped: {} });
+  } else {
+    try {
+      template.allDealersJson = JSON.stringify(getAllDealersGroupedByArea());
+    } catch(errGroup) {
+      template.allDealersJson = JSON.stringify({ areas: [], grouped: {} });
+    }
   }
 
   return template.evaluate()
@@ -1093,7 +1097,19 @@ function getCEOStatsForRange(startTime, endTime, vData, allOrders) {
   };
 }
 
-function getCEOAllBuckets() {
+function getCEOAllBuckets(forceFresh) {
+  try {
+    if (!forceFresh) {
+      var cachedCeoJson = cacheGetChunked("yash_ceo_buckets_cache_v2");
+      if (cachedCeoJson) {
+        var parsedCeo = JSON.parse(cachedCeoJson);
+        if (parsedCeo && parsedCeo.success && parsedCeo.buckets) {
+          return parsedCeo;
+        }
+      }
+    }
+  } catch(eCeoCacheRead) {}
+
   var vData = [];
   var visitSheet = getSheetSafely("Daily Operation");
   if (visitSheet) {
@@ -1298,6 +1314,8 @@ function getCEOAllBuckets() {
       if (!sName) continue;
       var sdObj = bObjFinal.staffData[sName];
       var staffMetricsObj = computeEntityMetrics(sdObj.visitsList, sdObj.ordersList);
+      var isHeavyBucket = (bNameFinal === 'thisQuarter' || bNameFinal === 'lastQuarter' || bNameFinal === 'thisYear');
+      var listCap = isHeavyBucket ? 150 : 500;
       leaderboard.push({
         name: sName,
         visits: sdObj.visits,
@@ -1306,10 +1324,10 @@ function getCEOAllBuckets() {
         orders: staffMetricsObj.metrics.transactions,
         strike: staffMetricsObj.metrics.conversionRatio,
         metrics: staffMetricsObj.metrics,
-        dealerBreakdown: staffMetricsObj.dealerBreakdown,
-        visitsList: staffMetricsObj.visitsList,
-        ordersList: staffMetricsObj.ordersList,
-        unvisitedOrdersList: staffMetricsObj.unvisitedOrdersList,
+        dealerBreakdown: staffMetricsObj.dealerBreakdown.slice(0, listCap),
+        visitsList: staffMetricsObj.visitsList.slice(0, listCap),
+        ordersList: staffMetricsObj.ordersList.slice(0, listCap),
+        unvisitedOrdersList: staffMetricsObj.unvisitedOrdersList.slice(0, listCap),
         areas: sdObj.areas
       });
     }
@@ -1324,6 +1342,7 @@ function getCEOAllBuckets() {
     if (safeCompanyVisits.length > 250) safeCompanyVisits = safeCompanyVisits.slice(0, 250);
     if (safeCompanyOrders.length > 250) safeCompanyOrders = safeCompanyOrders.slice(0, 250);
 
+    var cCap = (bNameFinal === 'thisQuarter' || bNameFinal === 'lastQuarter' || bNameFinal === 'thisYear') ? 200 : 400;
     finalBuckets[bNameFinal] = {
       metrics: {
         totalVisits: bObjFinal.totalVisits,
@@ -1333,19 +1352,23 @@ function getCEOAllBuckets() {
         totalAllSales: companyMetricsObj.metrics.revenue + companyMetricsObj.metrics.unvisitedRevenue
       },
       companyMetrics: companyMetricsObj.metrics,
-      companyDealerBreakdown: companyMetricsObj.dealerBreakdown,
+      companyDealerBreakdown: companyMetricsObj.dealerBreakdown.slice(0, cCap),
       companyVisitsList: safeCompanyVisits,
       companyOrdersList: safeCompanyOrders,
-      companyUnvisitedOrdersList: companyMetricsObj.unvisitedOrdersList,
+      companyUnvisitedOrdersList: companyMetricsObj.unvisitedOrdersList.slice(0, cCap),
       leaderboard: leaderboard
     };
   }
 
-  return {
+  var finalPayload = {
     success: true,
     allBuckets: true,
     buckets: finalBuckets
   };
+  try {
+    cachePutChunked("yash_ceo_buckets_cache_v2", JSON.stringify(finalPayload), 90);
+  } catch(eCeoSave) {}
+  return finalPayload;
 }
 
 function getCEOStats(filter, customStartStr, customEndStr) {
@@ -1363,7 +1386,7 @@ function getCEOStats(filter, customStartStr, customEndStr) {
   }
 
   // For standard timeframe queries, return all buckets for 0-second instant client switching
-  return getCEOAllBuckets();
+  return getCEOAllBuckets(filter === "force");
 }
 
 
@@ -2571,6 +2594,7 @@ function saveFormRecord(formObject) {
   } catch(eHdr) {}
 
   sheet.appendRow(rowData);
+    try { CacheService.getScriptCache().remove("yash_ceo_buckets_cache_v2_count"); } catch(eInvCeo) {}
     return "Data aur Selfie successfully upload ho gayi!";
   } finally {
     try { lock.releaseLock(); } catch(eRel) {}
@@ -3370,6 +3394,14 @@ function getLiveStaffRadar(requestingRole) {
 
 function getAllDealersGroupedByArea() {
   try {
+    try {
+      var cachedDealers = cacheGetChunked("yash_all_dealers_cache_v1");
+      if (cachedDealers) {
+        var parsedD = JSON.parse(cachedDealers);
+        if (parsedD && parsedD.areas && parsedD.areas.length > 0) return parsedD;
+      }
+    } catch(eCD) {}
+
     var dMaster = getSheetSafely("Dealer Master");
     var outSheet = getSheetSafely("Outstanding");
     var gpsSheet = getSheetSafely("Dealer Location GPS");
@@ -3442,7 +3474,9 @@ function getAllDealersGroupedByArea() {
       grouped[areas[a]].sort(function(x, y) { return x.name.localeCompare(y.name); });
     }
 
-    return { areas: areas, grouped: grouped };
+    var resObj = { areas: areas, grouped: grouped };
+    try { cachePutChunked("yash_all_dealers_cache_v1", JSON.stringify(resObj), 180); } catch(eSaveD) {}
+    return resObj;
   } catch(err) {
     Logger.log("Error in getAllDealersGroupedByArea: " + err.message);
     return { areas: [], grouped: {} };
@@ -4291,6 +4325,23 @@ function buildOutstandingMaps_() {
     Logger.log("Error in buildOutstandingMaps_: " + eOut.message);
   }
 
+  var billByFirst = {};
+  for (var bi = 0; bi < billEntries.length; bi++) {
+    var fw = billEntries[bi].words[0];
+    if (fw) {
+      if (!billByFirst[fw]) billByFirst[fw] = [];
+      billByFirst[fw].push(billEntries[bi]);
+    }
+  }
+  var cashByFirst = {};
+  for (var ci = 0; ci < cashEntries.length; ci++) {
+    var cfw = cashEntries[ci].words[0];
+    if (cfw) {
+      if (!cashByFirst[cfw]) cashByFirst[cfw] = [];
+      cashByFirst[cfw].push(cashEntries[ci]);
+    }
+  }
+
   return {
     billMap: billMap,
     cashMap: cashMap,
@@ -4298,6 +4349,8 @@ function buildOutstandingMaps_() {
     canonCash: canonCash,
     billEntries: billEntries,
     cashEntries: cashEntries,
+    billByFirst: billByFirst,
+    cashByFirst: cashByFirst,
     claimedBill: claimedBill,
     claimedCash: claimedCash,
     hasRows: hasRows
@@ -4367,8 +4420,12 @@ function findSmartEntryAmount_(dName, dArea, exactMap, canonMap, entries, claime
 
 function lookupDealerDues_(dName, dArea, outMaps) {
   if (!outMaps) outMaps = buildOutstandingMaps_();
-  var b = findSmartEntryAmount_(dName, dArea, outMaps.billMap, outMaps.canonBill, outMaps.billEntries, outMaps.claimedBill);
-  var c = findSmartEntryAmount_(dName, dArea, outMaps.cashMap, outMaps.canonCash, outMaps.cashEntries, outMaps.claimedCash);
+  var dc = canonDealerStr_(dName);
+  var fw = dc ? dc.split(" ")[0] : "";
+  var bList = (fw && outMaps.billByFirst && outMaps.billByFirst[fw]) ? outMaps.billByFirst[fw] : [];
+  var cList = (fw && outMaps.cashByFirst && outMaps.cashByFirst[fw]) ? outMaps.cashByFirst[fw] : [];
+  var b = findSmartEntryAmount_(dName, dArea, outMaps.billMap, outMaps.canonBill, bList, outMaps.claimedBill);
+  var c = findSmartEntryAmount_(dName, dArea, outMaps.cashMap, outMaps.canonCash, cList, outMaps.claimedCash);
   return { billPending: b, cashPending: c };
 }
 
@@ -4406,4 +4463,109 @@ function getDealerLiveDues(dealerName, areaName) {
   } catch (err) {
     return { success: false, error: err.message, billPending: 0, cashPending: 0 };
   }
+}
+
+
+// =====================================================================
+// ATTENDANCE PUNCH-IN / PUNCH-OUT BRIDGE (Reads Attendance_Logs)
+// =====================================================================
+var ATTENDANCE_SPREADSHEET_ID = "1ZpvENHxTp_4_QEfc0IUzU5RJL-ZiwxmfxZNM178U7AA";
+var _cachedAttPunchMap = null;
+
+function parseFullTimestampSafe_(rawTs) {
+  if (!rawTs) return null;
+  if (rawTs instanceof Date) return isNaN(rawTs.getTime()) ? null : rawTs;
+  var s = String(rawTs).trim();
+  if (!s) return null;
+  var dm = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(AM|PM))?)?$/i);
+  if (dm) {
+    var hr = parseInt(dm[4] || "0", 10);
+    var mn = parseInt(dm[5] || "0", 10);
+    var sc = parseInt(dm[6] || "0", 10);
+    var ap = (dm[7] || "").toUpperCase();
+    if (ap === "PM" && hr < 12) hr += 12;
+    if (ap === "AM" && hr === 12) hr = 0;
+    return new Date(parseInt(dm[3], 10), parseInt(dm[2], 10) - 1, parseInt(dm[1], 10), hr, mn, sc);
+  }
+  var d = new Date(s);
+  return isNaN(d.getTime()) ? null : d;
+}
+
+function getAttendancePunchMap_() {
+  if (_cachedAttPunchMap) return _cachedAttPunchMap;
+  var map = {};
+  try {
+    var attSs = SpreadsheetApp.openById(ATTENDANCE_SPREADSHEET_ID);
+    if (!attSs) return map;
+
+    var empIdToName = {};
+    var staffSheet = attSs.getSheetByName("Staff Master") || attSs.getSheetByName("Staff_Master");
+    if (staffSheet && staffSheet.getLastRow() > 1) {
+      var sData = staffSheet.getDataRange().getValues();
+      var sHeaders = sData[0];
+      var idIdx = 0, nameIdx = 1;
+      for (var c = 0; c < sHeaders.length; c++) {
+        var hTxt = String(sHeaders[c] || "").trim().toUpperCase();
+        if (hTxt === "EMPLOYEE ID") idIdx = c;
+        if (hTxt === "NAME" || hTxt === "EMPLOYEE NAME" || hTxt === "STAFF NAME") nameIdx = c;
+      }
+      for (var r = 1; r < sData.length; r++) {
+        var eId = String(sData[r][idIdx] || "").trim().toUpperCase();
+        var eName = String(sData[r][nameIdx] || "").trim().toLowerCase();
+        if (eId && eName) empIdToName[eId] = eName;
+      }
+    }
+
+    var logSheet = attSs.getSheetByName("Attendance_Logs") || attSs.getSheetByName("Attendance Logs");
+    if (logSheet && logSheet.getLastRow() > 1) {
+      var lData = logSheet.getDataRange().getValues();
+      var lHeaders = lData[0];
+      var logIdCol = 1, logNameCol = -1, logTypeCol = 2;
+      for (var lc = 0; lc < lHeaders.length; lc++) {
+        var lh = String(lHeaders[lc] || "").replace(/_/g, " ").trim().toUpperCase();
+        if (lh === "EMPLOYEE ID") logIdCol = lc;
+        if (lh === "EMPLOYEE NAME") logNameCol = lc;
+        if (lh === "PUNCH TYPE" || lh === "ATTENDANCE TYPE") logTypeCol = lc;
+      }
+
+      var tz = Session.getScriptTimeZone();
+      for (var li = 1; li < lData.length; li++) {
+        var rawTs = lData[li][0];
+        var dObj = parseFullTimestampSafe_(rawTs);
+        if (!dObj) continue;
+
+        var dateKey = Utilities.formatDate(dObj, tz, "dd/MM/yyyy");
+        var timeVal = Utilities.formatDate(dObj, tz, "hh:mm a");
+        var timeMs = dObj.getTime();
+
+        var rEmpId = String(lData[li][logIdCol] || "").trim().toUpperCase();
+        var rEmpName = (logNameCol !== -1) ? String(lData[li][logNameCol] || "").trim().toLowerCase() : "";
+        var staffLower = rEmpName || empIdToName[rEmpId] || "";
+        if (!staffLower) continue;
+
+        var pType = String(lData[li][logTypeCol] || "").trim().toUpperCase();
+        if (pType.indexOf("SHORT BREAK") !== -1) continue;
+
+        var mapKey = staffLower + "_" + dateKey;
+        if (!map[mapKey]) {
+          map[mapKey] = { punchIn: "", punchOut: "", inMs: 0, outMs: 0 };
+        }
+        if (pType === "PUNCH IN" || pType === "HALF DAY") {
+          if (!map[mapKey].inMs || timeMs < map[mapKey].inMs) {
+            map[mapKey].inMs = timeMs;
+            map[mapKey].punchIn = timeVal;
+          }
+        } else if (pType === "PUNCH OUT") {
+          if (!map[mapKey].outMs || timeMs > map[mapKey].outMs) {
+            map[mapKey].outMs = timeMs;
+            map[mapKey].punchOut = timeVal;
+          }
+        }
+      }
+    }
+  } catch (eAtt) {
+    Logger.log("getAttendancePunchMap_ note: " + eAtt.message);
+  }
+  _cachedAttPunchMap = map;
+  return map;
 }
