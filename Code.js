@@ -36,26 +36,8 @@ function doGet(e) {
   }
   if (e && e.parameter && e.parameter.getStaffRadar) {
     try {
-      var trackSheet = getOrCreateLiveTrackingSheet();
-      var trackData = trackSheet ? trackSheet.getDataRange().getValues() : [];
-      var list = [];
-      for (var t = 1; t < trackData.length; t++) {
-        if (trackData[t][0]) {
-          list.push({
-            name: trackData[t][0],
-            lat: trackData[t][1],
-            lng: trackData[t][2],
-            accuracy: trackData[t][3],
-            speed: trackData[t][4],
-            distFromHQ: trackData[t][5],
-            time: trackData[t][6],
-            date: trackData[t][7],
-            maps: trackData[t][8],
-            status: trackData[t][9]
-          });
-        }
-      }
-      return ContentService.createTextOutput(JSON.stringify({ success: true, staff: list })).setMimeType(ContentService.MimeType.JSON);
+      var radarRes = getLiveStaffRadar("ceo");
+      return ContentService.createTextOutput(JSON.stringify(radarRes)).setMimeType(ContentService.MimeType.JSON);
     } catch(eRadar) {
       return ContentService.createTextOutput(JSON.stringify({ success: false, error: eRadar.message })).setMimeType(ContentService.MimeType.JSON);
     }
@@ -3142,16 +3124,7 @@ function getOrCreateLiveTrackingSheet() {
     sheet.getRange(1, 1, 1, headers.length).setFontWeight("bold").setBackground("#198754").setFontColor("#ffffff");
     sheet.setFrozenRows(1);
   }
-  // Auto-upgrade any legacy 50m radius entries to 100m
-  try {
-    var curData = sheet.getDataRange().getValues();
-    for (var cr = 1; cr < curData.length; cr++) {
-      var cRad = parseFloat(curData[cr][5]);
-      if (!isNaN(cRad) && cRad < 100) {
-        sheet.getRange(cr + 1, 6).setValue(100);
-      }
-    }
-  } catch(eRadUpgrade) {}
+
   return sheet;
 }
 
@@ -3332,59 +3305,83 @@ function getLiveStaffRadar(requestingRole) {
     return { success: false, error: "Access Denied: Only CEO / Owner can access Live Staff Radar." };
   }
   try {
+    // 1. Build active Sales Staff allowlist from Staff Master
+    var activeSalesMap = {};
+    var smSheet = getSheetSafely("Staff Master");
+    if (smSheet && smSheet.getLastRow() > 1) {
+      var smData = smSheet.getDataRange().getValues();
+      for (var s = 1; s < smData.length; s++) {
+        var sName = String(smData[s][1] || "").trim();
+        var sRole = String(smData[s][5] || "").trim().toLowerCase();
+        if (sName && (sRole.indexOf("sales") !== -1 || sRole.indexOf("field") !== -1)) {
+          activeSalesMap[sName.toUpperCase()] = sName;
+        }
+      }
+    }
+
     var sheet = getOrCreateLiveTrackingSheet();
     var data = sheet.getDataRange().getValues();
     var staffMap = {};
-    
-    // Process rows and keep ONLY THE LATEST RECORD for each unique staff member
+    var tz = Session.getScriptTimeZone();
+
+    // 2. Scan rows & keep the MOST RECENT valid GPS row per active Sales Boy
     for (var i = 1; i < data.length; i++) {
       var rawName = String(data[i][0] || "").trim();
       if (!rawName) continue;
-      
+
       var normKey = rawName.toUpperCase();
-      var rawTime = data[i][6];
-      var timeFormatted = formatTimeSafe(rawTime);
-      
+      // Strictly exclude non-Sales staff (e.g., CEO, MIS, removed employees like Naresh Mishal / Misal)
+      if (Object.keys(activeSalesMap).length > 0 && !activeSalesMap[normKey]) continue;
+
+      var lat = parseFloat(data[i][1]);
+      var lng = parseFloat(data[i][2]);
+      // Skip legacy JSON/ID rows where lat/lng are invalid numbers
+      if (isNaN(lat) || isNaN(lng) || lat === 0 || lng === 0) continue;
+
       var rawDate = data[i][7];
-      var dateFormatted = "";
-      if (rawDate instanceof Date) {
-        dateFormatted = Utilities.formatDate(rawDate, Session.getScriptTimeZone(), "dd/MM/yyyy");
-      } else {
-        var dStr = String(rawDate || "").trim();
-        if (dStr.indexOf("1899") !== -1) dStr = "";
-        dateFormatted = dStr;
+      var dObj = extractDateSafe(rawDate);
+      var rawTime = data[i][6];
+      var timeMs = dObj ? (parseTimeToMsSafe(rawTime, dObj) || dObj.getTime()) : 0;
+
+      // Only replace existing record if this row is newer (prevents stale Nov rows overwriting today's row 2/3!)
+      if (staffMap[normKey] && timeMs <= staffMap[normKey]._tsMs) {
+        continue;
       }
 
-      var lat = Number(data[i][1]) || 0;
-      var lng = Number(data[i][2]) || 0;
-      var dist = Number(data[i][5]) || 0;
+      var dateFormatted = "";
+      if (dObj) {
+        dateFormatted = Utilities.formatDate(dObj, tz, "dd/MM/yyyy");
+      } else {
+        var dStr = String(rawDate || "").trim();
+        if (dStr.indexOf("1899") === -1) dateFormatted = dStr;
+      }
+      var timeFormatted = formatTimeSafe(rawTime);
+      var distKm = Number((calculateHaversineDistanceMeters(HQ_COORDS.lat, HQ_COORDS.lon, lat, lng) / 1000).toFixed(2));
       var speed = Number(data[i][4]) || 0;
       var acc = Number(data[i][3]) || 0;
-      var mapsUrl = (lat && lng) ? ("https://www.google.com/maps?q=" + lat + "," + lng) : String(data[i][8] || "");
+      var mapsUrl = "https://www.google.com/maps?q=" + lat + "," + lng;
 
-      // Deduplicate: Store latest
       staffMap[normKey] = {
-        name: rawName,
+        name: activeSalesMap[normKey] || rawName,
         lat: lat,
         lng: lng,
         accuracy: acc,
         speed: speed,
-        distFromHQ: dist,
+        distFromHQ: distKm,
         lastTime: timeFormatted,
         date: dateFormatted,
         mapsUrl: mapsUrl,
-        status: String(data[i][9] || "Online")
+        status: String(data[i][9] || "Online"),
+        _tsMs: timeMs
       };
     }
 
     var list = [];
     for (var k in staffMap) {
+      delete staffMap[k]._tsMs;
       list.push(staffMap[k]);
     }
-
-    list.sort(function(a, b) {
-      return a.name.localeCompare(b.name);
-    });
+    list.sort(function(a, b) { return a.name.localeCompare(b.name); });
 
     return { success: true, staff: list };
   } catch(e) {
