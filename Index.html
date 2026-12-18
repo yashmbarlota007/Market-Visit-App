@@ -1884,7 +1884,7 @@ document.addEventListener("DOMContentLoaded", function() {
         }
       } catch(ePreload) {}
       refreshCEOStats();
-      if (portalEmpId && portalEmpId.trim() !== "") doLogin();
+      if (portalEmpId && portalEmpId.trim() !== "" && !isCeoOrAdmin(effectiveRole)) doLogin();
       return;
     }
     
@@ -3657,10 +3657,19 @@ function refreshCEOStatsFromServer(callback, manual, customStartStr, customEndSt
           btn.disabled = false;
         }
         console.error("CEO stats fetch error:", err);
+        var board = document.getElementById('leaderboardList') || document.getElementById('ceoLeaderboard');
+        if (board && !cachedCeoServerData) {
+          board.innerHTML = '<div class="alert alert-warning text-center p-3 mb-0">' +
+            '<div class="fw-bold mb-2">⚠️ Network timeout ya data load issue hua</div>' +
+            '<button type="button" class="btn btn-sm btn-primary fw-bold" onclick="refreshCEOStatsFromServer(null, true)"><i class="bi bi-arrow-clockwise"></i> Retry Now</button>' +
+          '</div>';
+        }
       });
 
     if (customStartStr && customEndStr) {
       runner.getCEOStats('custom', customStartStr, customEndStr);
+    } else if (manual) {
+      runner.getCEOStats('force');
     } else {
       runner.getCEOStats();
     }
