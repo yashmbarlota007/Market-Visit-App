@@ -34,6 +34,14 @@ function doGet(e) {
       return ContentService.createTextOutput(JSON.stringify({ success: false, error: errKm.message })).setMimeType(ContentService.MimeType.JSON);
     }
   }
+  if (e && e.parameter && e.parameter.promoterApi) {
+    try {
+      var pApiRes = handlePromoterApiAction_(e.parameter.promoterApi, e.parameter);
+      return ContentService.createTextOutput(JSON.stringify(pApiRes)).setMimeType(ContentService.MimeType.JSON);
+    } catch(errProm) {
+      return ContentService.createTextOutput(JSON.stringify({ success: false, error: errProm.message })).setMimeType(ContentService.MimeType.JSON);
+    }
+  }
   if (e && e.parameter && e.parameter.getStaffRadar) {
     try {
       var radarRes = getLiveStaffRadar("ceo");
@@ -3586,6 +3594,10 @@ function doPost(e) {
     }
 
     var action = payload.action;
+    if (action === "getPromoterProducts" || action === "getPromoterDashboard" || action === "issuePromoterStock" || action === "recordPromoterSale" || action === "closePromoterBatch") {
+      var promRes = handlePromoterApiAction_(action, payload);
+      return ContentService.createTextOutput(JSON.stringify(promRes)).setMimeType(ContentService.MimeType.JSON);
+    }
     if (action === "updateStaffLocation" || payload.event === "SALES_LIVE_GPS" || action === "logEvent") {
       var staffName = payload.staffName || payload.shopName || payload.name || payload.phone || "Staff";
       var lat = payload.lat;
@@ -4911,4 +4923,416 @@ function buildSalesmanTargetAndHisabItem_(profile, monthBucket, quarterBucket, m
     totalPayableHisab: totalPayableHisab,
     pillars: (sixPillarsObj && sixPillarsObj.pillars) ? sixPillarsObj.pillars : null
   };
+}
+
+// =============================================================
+// SALES PROMOTER STOCK, SALE & CASH/UPI HISAB ENGINE
+// =============================================================
+
+var PROMOTER_PRODUCTS_API_URL = "https://script.google.com/macros/s/AKfycbw_HtJl9dqW4J4OnjMZkDTM98nKmuvcwfnh7vnoBKWJGdlB2afWqKRi2nn19AgVkm1t8A/exec";
+
+function getOrCreatePromoterLedgerSheet_(ss) {
+  if (!ss) ss = getActiveSpreadsheet();
+  var sheet = getSheetSafely("Promoter Stock Ledger");
+  if (!sheet && ss) {
+    sheet = ss.insertSheet("Promoter Stock Ledger");
+    sheet.appendRow([
+      "BatchId", "Date", "Time", "PromoterName", "EmpId", "IssuedBy",
+      "ItemCode", "Brand", "ProductName", "Rate",
+      "IssuedQty", "SoldQty", "ReturnedQty", "ShortageQty", "RemainingQty",
+      "TotalSaleAmt", "CashAmt", "UpiAmt", "PendingAmt",
+      "VerifiedBy", "VerifyTime", "Status", "Notes"
+    ]);
+    sheet.getRange(1, 1, 1, 23).setFontWeight("bold").setBackground("#0f172a").setFontColor("#ffffff");
+    sheet.setFrozenRows(1);
+    _executionSheetCache["promoter stock ledger"] = sheet;
+  }
+  return sheet;
+}
+
+function getOrCreatePromoterSaleLogsSheet_(ss) {
+  if (!ss) ss = getActiveSpreadsheet();
+  var sheet = getSheetSafely("Promoter Sale Logs");
+  if (!sheet && ss) {
+    sheet = ss.insertSheet("Promoter Sale Logs");
+    sheet.appendRow([
+      "SaleId", "BatchId", "Date", "Time", "PromoterName",
+      "ItemCode", "ProductName", "SoldQty", "Rate", "TotalAmt",
+      "PaymentMode", "CashAmt", "UpiAmt", "CreditAmt",
+      "Customer", "Phone", "GPS", "MapsUrl", "Notes"
+    ]);
+    sheet.getRange(1, 1, 1, 19).setFontWeight("bold").setBackground("#065f46").setFontColor("#ffffff");
+    sheet.setFrozenRows(1);
+    _executionSheetCache["promoter sale logs"] = sheet;
+  }
+  return sheet;
+}
+
+function fetchPromoterProductsList_() {
+  try {
+    var cached = cacheGetChunked("yash_promoter_products_v1");
+    if (cached) {
+      var parsed = JSON.parse(cached);
+      if (parsed && Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch (eCache) {}
+
+  var products = [];
+  try {
+    var resp = UrlFetchApp.fetch(PROMOTER_PRODUCTS_API_URL, {
+      method: "post",
+      contentType: "application/json",
+      payload: JSON.stringify({ action: "getProducts" }),
+      muteHttpExceptions: true
+    });
+    if (resp.getResponseCode() === 200) {
+      var json = JSON.parse(resp.getContentText());
+      var raw = (json && Array.isArray(json.data)) ? json.data : [];
+      for (var i = 0; i < raw.length; i++) {
+        var row = raw[i] || {};
+        var name = String(row["Product Name"] || row["ProductName"] || row["Model"] || "").trim();
+        if (!name) continue;
+        var mrp = parseFloat(String(row["MRP"] || "0").replace(/[^0-9.]/g, '')) || 0;
+        var dealerRate = parseFloat(String(row["DealerPrice"] || row["Dealer Price"] || row["Rate"] || mrp || "0").replace(/[^0-9.]/g, '')) || mrp;
+        products.push({
+          code: String(row["ItemCode"] || row["Code"] || "").trim(),
+          brand: String(row["Brand"] || "").trim(),
+          name: name,
+          category: String(row["Category"] || "").trim(),
+          mrp: mrp,
+          rate: dealerRate
+        });
+      }
+      if (products.length > 0) {
+        cachePutChunked("yash_promoter_products_v1", JSON.stringify(products), 300);
+      }
+    }
+  } catch (eFetch) {
+    Logger.log("fetchPromoterProductsList_ error: " + eFetch.message);
+  }
+  return products;
+}
+
+function getPromoterStaffDirectory_() {
+  var list = [];
+  try {
+    var sm = getSheetSafely("Staff Master");
+    if (sm && sm.getLastRow() > 1) {
+      var data = sm.getDataRange().getValues();
+      for (var i = 1; i < data.length; i++) {
+        var empId = String(data[i][0] || "").trim();
+        var name = String(data[i][1] || "").trim();
+        var role = String(data[i][5] || "").trim();
+        var rLow = role.toLowerCase();
+        if (name && (rLow.indexOf("promot") !== -1 || rLow.indexOf("sales") !== -1 || rLow.indexOf("field") !== -1)) {
+          list.push({ empId: empId, name: name, role: role });
+        }
+      }
+      list.sort(function(a, b) {
+        var aProm = a.role.toLowerCase().indexOf("promot") !== -1 ? 0 : 1;
+        var bProm = b.role.toLowerCase().indexOf("promot") !== -1 ? 0 : 1;
+        if (aProm !== bProm) return aProm - bProm;
+        return a.name.localeCompare(b.name);
+      });
+    }
+  } catch (e) {}
+  return list;
+}
+
+function isDateInPromoterPeriod_(dateRaw, period) {
+  if (!period || period === "all") return true;
+  var dObj = (dateRaw instanceof Date) ? dateRaw : extractDateSafe(dateRaw);
+  if (!dObj) return true;
+  var dMs = new Date(dObj.getFullYear(), dObj.getMonth(), dObj.getDate()).getTime();
+  var now = new Date();
+  var todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  if (period === "today") return dMs === todayStart;
+  if (period === "week") return dMs >= (todayStart - 6 * 86400000) && dMs <= todayStart;
+  if (period === "month") return dObj.getMonth() === now.getMonth() && dObj.getFullYear() === now.getFullYear();
+  return true;
+}
+
+function handlePromoterApiAction_(action, payload) {
+  payload = payload || {};
+  var ss = getActiveSpreadsheet();
+  var tz = (typeof Session !== "undefined" && Session.getScriptTimeZone) ? Session.getScriptTimeZone() : "Asia/Kolkata";
+
+  if (action === "getPromoterProducts") {
+    return { success: true, products: fetchPromoterProductsList_() };
+  }
+
+  if (action === "getPromoterDashboard") {
+    var ledger = getOrCreatePromoterLedgerSheet_(ss);
+    var saleLog = getOrCreatePromoterSaleLogsSheet_(ss);
+    var period = String(payload.period || "today").toLowerCase();
+    var filterPromoter = String(payload.promoterName || "").trim().toLowerCase();
+    var isMgr = Boolean(payload.isManager);
+
+    var lData = ledger ? ledger.getDataRange().getValues() : [];
+    var batches = [];
+    for (var i = 1; i < lData.length; i++) {
+      var r = lData[i];
+      var bId = String(r[0] || "").trim();
+      if (!bId) continue;
+      var pName = String(r[3] || "").trim();
+      if (!isMgr && filterPromoter && pName.toLowerCase() !== filterPromoter) continue;
+      var status = String(r[21] || "OPEN").trim().toUpperCase();
+      var dateDisp = (r[1] instanceof Date) ? Utilities.formatDate(r[1], tz, "dd/MM/yyyy") : String(r[1] || "").trim();
+      // Always show OPEN batches regardless of date so unreturned stock is never hidden
+      if (status !== "OPEN" && !isDateInPromoterPeriod_(r[1], period)) continue;
+
+      batches.push({
+        batchId: bId,
+        date: dateDisp,
+        time: String(r[2] || "").trim(),
+        promoterName: pName,
+        empId: String(r[4] || "").trim(),
+        issuedBy: String(r[5] || "").trim(),
+        itemCode: String(r[6] || "").trim(),
+        brand: String(r[7] || "").trim(),
+        productName: String(r[8] || "").trim(),
+        rate: Number(r[9]) || 0,
+        issuedQty: Number(r[10]) || 0,
+        soldQty: Number(r[11]) || 0,
+        returnedQty: Number(r[12]) || 0,
+        shortageQty: Number(r[13]) || 0,
+        remainingQty: Number(r[14]) || 0,
+        totalSaleAmt: Number(r[15]) || 0,
+        cashAmt: Number(r[16]) || 0,
+        upiAmt: Number(r[17]) || 0,
+        pendingAmt: Number(r[18]) || 0,
+        verifiedBy: String(r[19] || "").trim(),
+        verifyTime: String(r[20] || "").trim(),
+        status: status,
+        notes: String(r[22] || "").trim()
+      });
+    }
+    batches.reverse();
+
+    var sData = saleLog ? saleLog.getDataRange().getValues() : [];
+    var sales = [];
+    for (var j = 1; j < sData.length; j++) {
+      var sr = sData[j];
+      var sId = String(sr[0] || "").trim();
+      if (!sId) continue;
+      var sProm = String(sr[4] || "").trim();
+      if (!isMgr && filterPromoter && sProm.toLowerCase() !== filterPromoter) continue;
+      if (!isDateInPromoterPeriod_(sr[2], period)) continue;
+      var sDateDisp = (sr[2] instanceof Date) ? Utilities.formatDate(sr[2], tz, "dd/MM/yyyy") : String(sr[2] || "").trim();
+      sales.push({
+        saleId: sId,
+        batchId: String(sr[1] || "").trim(),
+        date: sDateDisp,
+        time: String(sr[3] || "").trim(),
+        promoterName: sProm,
+        itemCode: String(sr[5] || "").trim(),
+        productName: String(sr[6] || "").trim(),
+        soldQty: Number(sr[7]) || 0,
+        rate: Number(sr[8]) || 0,
+        totalAmt: Number(sr[9]) || 0,
+        paymentMode: String(sr[10] || "Cash").trim(),
+        cashAmt: Number(sr[11]) || 0,
+        upiAmt: Number(sr[12]) || 0,
+        creditAmt: Number(sr[13]) || 0,
+        customer: String(sr[14] || "").trim(),
+        phone: String(sr[15] || "").trim(),
+        gps: String(sr[16] || "").trim(),
+        mapsUrl: String(sr[17] || "").trim(),
+        notes: String(sr[18] || "").trim()
+      });
+    }
+    sales.reverse();
+
+    return {
+      success: true,
+      batches: batches,
+      sales: sales,
+      staffList: isMgr ? getPromoterStaffDirectory_() : []
+    };
+  }
+
+  if (action === "issuePromoterStock") {
+    var promoterName = String(payload.promoterName || "").trim();
+    var issuedBy = String(payload.issuedBy || "Store Manager").trim();
+    var notes = String(payload.notes || "").trim();
+    var items = Array.isArray(payload.items) ? payload.items : [];
+    if (!promoterName) return { success: false, error: "Promoter name required" };
+    if (items.length === 0) return { success: false, error: "At least 1 item required" };
+
+    var lock = LockService.getScriptLock();
+    lock.waitLock(10000);
+    try {
+      var ledger = getOrCreatePromoterLedgerSheet_(ss);
+      var now = new Date();
+      var dStr = Utilities.formatDate(now, tz, "dd/MM/yyyy");
+      var tStr = Utilities.formatDate(now, tz, "hh:mm a");
+      var empId = "";
+      var staffList = getPromoterStaffDirectory_();
+      for (var k = 0; k < staffList.length; k++) {
+        if (staffList[k].name.toLowerCase() === promoterName.toLowerCase()) {
+          empId = staffList[k].empId;
+          break;
+        }
+      }
+
+      var rows = [];
+      for (var m = 0; m < items.length; m++) {
+        var it = items[m] || {};
+        var pName = String(it.productName || "").trim();
+        var qty = parseInt(it.issuedQty, 10) || 0;
+        var rate = parseFloat(it.rate) || 0;
+        if (!pName || qty <= 0) continue;
+        var bId = "PB-" + now.getTime() + "-" + (m + 1);
+        rows.push([
+          bId, dStr, tStr, promoterName, empId, issuedBy,
+          String(it.itemCode || "").trim(), String(it.brand || "").trim(), pName, rate,
+          qty, 0, 0, 0, qty,
+          0, 0, 0, 0,
+          "", "", "OPEN", notes
+        ]);
+      }
+      if (rows.length === 0) return { success: false, error: "No valid items to issue" };
+      ledger.getRange(ledger.getLastRow() + 1, 1, rows.length, 23).setValues(rows);
+      return { success: true, issuedCount: rows.length, message: rows.length + " product(s) issued to " + promoterName };
+    } finally {
+      lock.releaseLock();
+    }
+  }
+
+  if (action === "recordPromoterSale") {
+    var batchId = String(payload.batchId || "").trim();
+    var soldQty = parseInt(payload.soldQty, 10) || 0;
+    if (!batchId || soldQty <= 0) return { success: false, error: "Valid batchId & soldQty required" };
+
+    var lock = LockService.getScriptLock();
+    lock.waitLock(10000);
+    try {
+      var ledger = getOrCreatePromoterLedgerSheet_(ss);
+      var saleLog = getOrCreatePromoterSaleLogsSheet_(ss);
+      var lData = ledger.getDataRange().getValues();
+      var targetRowIdx = -1;
+      for (var i = 1; i < lData.length; i++) {
+        if (String(lData[i][0] || "").trim() === batchId) {
+          targetRowIdx = i;
+          break;
+        }
+      }
+      if (targetRowIdx === -1) return { success: false, error: "Stock batch not found" };
+      var row = lData[targetRowIdx];
+      var status = String(row[21] || "OPEN").trim().toUpperCase();
+      if (status !== "OPEN") return { success: false, error: "Yeh stock batch pehle hi close ho chuka hai" };
+
+      var rem = Number(row[14]) || 0;
+      if (soldQty > rem) return { success: false, error: "Sirf " + rem + " pcs bache hain! Zyada entry allowed nahi hai." };
+
+      var rate = (payload.rate !== undefined && payload.rate !== "" && Number(payload.rate) >= 0) ? Number(payload.rate) : (Number(row[9]) || 0);
+      var totalAmt = Math.round(soldQty * rate);
+      var payMode = String(payload.paymentMode || "Cash").trim();
+      var cashAmt = Number(payload.cashAmt) || 0;
+      var upiAmt = Number(payload.upiAmt) || 0;
+      var creditAmt = Number(payload.creditAmt) || 0;
+      if (cashAmt === 0 && upiAmt === 0 && creditAmt === 0 && totalAmt > 0) {
+        if (payMode === "UPI") upiAmt = totalAmt;
+        else if (payMode === "Credit") creditAmt = totalAmt;
+        else cashAmt = totalAmt;
+      }
+
+      var newSold = (Number(row[11]) || 0) + soldQty;
+      var newRem = rem - soldQty;
+      var sheetRowNum = targetRowIdx + 1;
+      ledger.getRange(sheetRowNum, 12).setValue(newSold);
+      ledger.getRange(sheetRowNum, 15).setValue(newRem);
+      ledger.getRange(sheetRowNum, 16).setValue((Number(row[15]) || 0) + totalAmt);
+      ledger.getRange(sheetRowNum, 17).setValue((Number(row[16]) || 0) + cashAmt);
+      ledger.getRange(sheetRowNum, 18).setValue((Number(row[17]) || 0) + upiAmt);
+      ledger.getRange(sheetRowNum, 19).setValue((Number(row[18]) || 0) + creditAmt);
+
+      var now = new Date();
+      var dStr = Utilities.formatDate(now, tz, "dd/MM/yyyy");
+      var tStr = Utilities.formatDate(now, tz, "hh:mm a");
+      var lat = String(payload.lat || "").trim();
+      var lng = String(payload.lng || "").trim();
+      var gps = (lat && lng) ? (lat + "," + lng) : "";
+      var mapsUrl = gps ? ("https://www.google.com/maps?q=" + gps) : "";
+      var promName = String(row[3] || "").trim();
+
+      saleLog.appendRow([
+        "PS-" + now.getTime(),
+        batchId,
+        dStr,
+        tStr,
+        promName,
+        String(row[6] || "").trim(),
+        String(row[8] || "").trim(),
+        soldQty,
+        rate,
+        totalAmt,
+        payMode,
+        cashAmt,
+        upiAmt,
+        creditAmt,
+        String(payload.customer || "Walk-in").trim(),
+        String(payload.phone || "").trim(),
+        gps,
+        mapsUrl,
+        String(payload.notes || "").trim()
+      ]);
+
+      if (lat && lng && promName) {
+        try { updateStaffLiveLocation(promName, parseFloat(lat), parseFloat(lng), 0, 15); } catch (eGps) {}
+      }
+
+      return { success: true, soldQty: newSold, remainingQty: newRem, totalAmt: totalAmt };
+    } finally {
+      lock.releaseLock();
+    }
+  }
+
+  if (action === "closePromoterBatch") {
+    var batchId = String(payload.batchId || "").trim();
+    var returnedQty = parseInt(payload.returnedQty, 10);
+    if (!batchId || isNaN(returnedQty) || returnedQty < 0) return { success: false, error: "Valid batchId & returnedQty required" };
+
+    var lock = LockService.getScriptLock();
+    lock.waitLock(10000);
+    try {
+      var ledger = getOrCreatePromoterLedgerSheet_(ss);
+      var lData = ledger.getDataRange().getValues();
+      var targetRowIdx = -1;
+      for (var i = 1; i < lData.length; i++) {
+        if (String(lData[i][0] || "").trim() === batchId) {
+          targetRowIdx = i;
+          break;
+        }
+      }
+      if (targetRowIdx === -1) return { success: false, error: "Batch not found" };
+      var row = lData[targetRowIdx];
+      var expected = Number(row[14]) || 0;
+      if (returnedQty > expected) return { success: false, error: "Returned qty expected (" + expected + ") se zyada nahi ho sakti" };
+
+      var shortageQty = Math.max(0, expected - returnedQty);
+      var newStatus = shortageQty > 0 ? "SHORTAGE" : "CLOSED";
+      var now = new Date();
+      var vTime = Utilities.formatDate(now, tz, "dd/MM/yyyy hh:mm a");
+      var sheetRowNum = targetRowIdx + 1;
+
+      ledger.getRange(sheetRowNum, 13).setValue(returnedQty);
+      ledger.getRange(sheetRowNum, 14).setValue(shortageQty);
+      ledger.getRange(sheetRowNum, 15).setValue(0);
+      ledger.getRange(sheetRowNum, 20).setValue(String(payload.verifiedBy || "Store Manager").trim());
+      ledger.getRange(sheetRowNum, 21).setValue(vTime);
+      ledger.getRange(sheetRowNum, 22).setValue(newStatus);
+      var extraNote = String(payload.notes || "").trim();
+      if (extraNote) {
+        var oldNote = String(row[22] || "").trim();
+        ledger.getRange(sheetRowNum, 23).setValue(oldNote ? (oldNote + " | Close: " + extraNote) : extraNote);
+      }
+
+      return { success: true, status: newStatus, returnedQty: returnedQty, shortageQty: shortageQty };
+    } finally {
+      lock.releaseLock();
+    }
+  }
+
+  return { success: false, error: "Unknown promoter action: " + action };
 }
