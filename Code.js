@@ -3594,7 +3594,7 @@ function doPost(e) {
     }
 
     var action = payload.action;
-    if (action === "getPromoterProducts" || action === "getPromoterDashboard" || action === "issuePromoterStock" || action === "recordPromoterSale" || action === "closePromoterBatch") {
+    if (action === "getPromoterProducts" || action === "getPromoterShops" || action === "getPromoterDashboard" || action === "issuePromoterStock" || action === "recordPromoterSale" || action === "closePromoterBatch") {
       var promRes = handlePromoterApiAction_(action, payload);
       return ContentService.createTextOutput(JSON.stringify(promRes)).setMimeType(ContentService.MimeType.JSON);
     }
@@ -5023,6 +5023,51 @@ function fetchPromoterProductsList_() {
   return products;
 }
 
+function getPromoterShopDirectory_() {
+  try {
+    var cached = cacheGetChunked("yash_promoter_shops_v1");
+    if (cached) {
+      var parsed = JSON.parse(cached);
+      if (parsed && Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch (eC) {}
+
+  var shops = [];
+  var seen = {};
+  try {
+    var dm = getSheetSafely("Dealer Master");
+    if (dm && dm.getLastRow() > 1) {
+      var data = dm.getDataRange().getValues();
+      var head = data[0] || [];
+      var phoneCol = -1;
+      for (var c = 0; c < head.length; c++) {
+        var h = String(head[c] || "").toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (h.indexOf("mobile") !== -1 || h.indexOf("phone") !== -1 || h.indexOf("contact") !== -1) {
+          phoneCol = c;
+          break;
+        }
+      }
+      for (var i = 1; i < data.length; i++) {
+        var sName = String(data[i][1] || "").trim();
+        if (!sName) continue;
+        var key = sName.toUpperCase();
+        if (seen[key]) continue;
+        seen[key] = true;
+        var sArea = String(data[i][2] || "").trim();
+        var sPhone = phoneCol !== -1 ? String(data[i][phoneCol] || "").trim() : "";
+        shops.push({ name: sName, area: sArea, phone: sPhone });
+      }
+      shops.sort(function(a, b) { return a.name.localeCompare(b.name); });
+      if (shops.length > 0) {
+        cachePutChunked("yash_promoter_shops_v1", JSON.stringify(shops), 600);
+      }
+    }
+  } catch (eShops) {
+    Logger.log("getPromoterShopDirectory_ error: " + eShops.message);
+  }
+  return shops;
+}
+
 function getPromoterStaffDirectory_() {
   var list = [];
   try {
@@ -5069,6 +5114,10 @@ function handlePromoterApiAction_(action, payload) {
 
   if (action === "getPromoterProducts") {
     return { success: true, products: fetchPromoterProductsList_() };
+  }
+
+  if (action === "getPromoterShops") {
+    return { success: true, shops: getPromoterShopDirectory_() };
   }
 
   if (action === "getPromoterDashboard") {
@@ -5157,7 +5206,8 @@ function handlePromoterApiAction_(action, payload) {
       success: true,
       batches: batches,
       sales: sales,
-      staffList: isMgr ? getPromoterStaffDirectory_() : []
+      staffList: isMgr ? getPromoterStaffDirectory_() : [],
+      shops: getPromoterShopDirectory_()
     };
   }
 
