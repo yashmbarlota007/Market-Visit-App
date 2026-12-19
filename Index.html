@@ -772,6 +772,26 @@ window.loadAreasInBackground = function() {
           </div>
         </div>
 
+        <!-- 🎯 SALESMAN MONTHLY / QUARTERLY TARGET & HISAB SUMMARY -->
+        <div class="card border-0 shadow-sm p-3 mb-3 bg-white" id="ceoSalesmanHisabCard" style="border-radius: 16px;">
+          <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 border-bottom pb-2 mb-3">
+            <div>
+              <h5 class="fw-black mb-0 text-dark">
+                <i class="bi bi-bullseye text-danger me-1"></i> Salesman Monthly &amp; Quarterly Target + Hisab
+              </h5>
+              <div class="text-muted small">Har salesman ka Monthly/Quarterly target vs achieved aur Petrol + Incentive hisab</div>
+            </div>
+            <span class="badge bg-dark text-warning px-2 py-1" id="ceoHisabPeriodBadge" style="font-size: 11px;">
+              Live MTD &amp; QTD
+            </span>
+          </div>
+          <div id="ceoSalesmanHisabBody">
+            <div class="p-3 text-muted text-center border rounded small">
+              <div class="spinner-border text-primary spinner-border-sm me-2"></div> Loading salesman targets &amp; hisab...
+            </div>
+          </div>
+        </div>
+
         <!-- 🏆 SALES FORCE LEADERBOARD & ROUTE EXECUTION -->
         <div class="card border-0 shadow-sm p-3 mb-3 bg-white" style="border-radius: 16px;">
           <div class="d-flex justify-content-between align-items-center border-bottom pb-2 mb-3">
@@ -910,6 +930,84 @@ window.loadAreasInBackground = function() {
             </div>
 
             <div id="incentiveDashboard" style="display:none;">
+
+              <!-- ============================================== -->
+              <!-- MERA MONTHLY / QUARTERLY TARGET & HISAB CARD   -->
+              <!-- ============================================== -->
+              <div id="staffTargetHisabCard" class="card mb-3 border-0 shadow-sm" style="border-radius: 12px; background: #ffffff; border: 1px solid #cbd5e1; display:none;">
+                <div class="card-body p-3">
+                  <div class="d-flex justify-content-between align-items-center mb-2 pb-2 border-bottom">
+                    <div>
+                      <h6 class="fw-bold text-dark mb-0" style="font-size: 14px;">
+                        <i class="bi bi-bullseye text-danger me-1"></i> Mera Monthly &amp; Quarterly Target + Hisab
+                      </h6>
+                      <div class="text-muted" style="font-size: 11px;" id="staffHisabCycleSub">Live Target vs Achieved &amp; Monthly Settlement</div>
+                    </div>
+                    <span class="badge bg-dark text-warning" style="font-size: 10.5px;" id="staffHisabTargetSrcBadge">Target</span>
+                  </div>
+
+                  <!-- Month & Quarter Progress Bars -->
+                  <div class="row g-2 mb-2">
+                    <div class="col-12 col-sm-6">
+                      <div class="p-2.5 rounded border h-100" style="background: #f8fafc;">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                          <span class="fw-bold text-primary" style="font-size: 11.5px;"><i class="bi bi-calendar-month"></i> <span id="staffMTargetTitle">Monthly Target</span></span>
+                          <span class="badge bg-primary" style="font-size: 10px;" id="staffMPctBadge">0%</span>
+                        </div>
+                        <div class="fw-bold text-dark" style="font-size: 13.5px;" id="staffMAchVal">₹0 <span class="text-muted fw-normal" style="font-size:11px;">/ ₹0</span></div>
+                        <div class="progress my-1.5" style="height: 7px; border-radius: 999px;">
+                          <div id="staffMProgressBar" class="progress-bar bg-primary" role="progressbar" style="width: 0%;"></div>
+                        </div>
+                        <div class="text-muted" style="font-size: 10.5px;" id="staffMSubText">₹0 remaining</div>
+                      </div>
+                    </div>
+                    <div class="col-12 col-sm-6">
+                      <div class="p-2.5 rounded border h-100" style="background: #f8fafc;">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                          <span class="fw-bold" style="color: #7c3aed; font-size: 11.5px;"><i class="bi bi-calendar3"></i> <span id="staffQTargetTitle">Quarterly Target</span></span>
+                          <span class="badge text-white" style="background: #7c3aed; font-size: 10px;" id="staffQPctBadge">0%</span>
+                        </div>
+                        <div class="fw-bold text-dark" style="font-size: 13.5px;" id="staffQAchVal">₹0 <span class="text-muted fw-normal" style="font-size:11px;">/ ₹0</span></div>
+                        <div class="progress my-1.5" style="height: 7px; border-radius: 999px;">
+                          <div id="staffQProgressBar" class="progress-bar" role="progressbar" style="width: 0%; background: #7c3aed;"></div>
+                        </div>
+                        <div class="text-muted" style="font-size: 10.5px;" id="staffQSubText">₹0 remaining</div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Monthly Hisab Breakdown -->
+                  <div class="p-2.5 rounded text-white" style="background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); border-radius: 10px;">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                      <span class="text-uppercase fw-bold text-warning" style="font-size: 10.5px; letter-spacing: 0.4px;"><i class="bi bi-calculator-fill me-1"></i> Is Mahine Ka Hisab</span>
+                      <span class="badge bg-secondary" style="font-size: 10px;" id="staffHisabPenaltyBadge">Half-Days: 0/4</span>
+                    </div>
+                    <div class="row g-2 text-center" style="font-size: 11px;">
+                      <div class="col-4">
+                        <div class="p-1.5 rounded" style="background: rgba(255,255,255,0.08);">
+                          <div class="text-white-50" style="font-size: 9.5px;">Petrol Allowance</div>
+                          <div class="fw-bold text-info fs-6" id="staffHisabPetrolVal">₹0</div>
+                          <div class="text-white-50" style="font-size: 9px;" id="staffHisabKmSub">0 km</div>
+                        </div>
+                      </div>
+                      <div class="col-4">
+                        <div class="p-1.5 rounded" style="background: rgba(255,255,255,0.08);">
+                          <div class="text-white-50" style="font-size: 9.5px;">6-Pillar Incentive</div>
+                          <div class="fw-bold text-warning fs-6" id="staffHisabIncVal">₹0</div>
+                          <div class="text-white-50" style="font-size: 9px;" id="staffHisabGrossSub">Gross ₹0</div>
+                        </div>
+                      </div>
+                      <div class="col-4">
+                        <div class="p-1.5 rounded border border-warning border-opacity-50" style="background: rgba(250,204,21,0.12);">
+                          <div class="text-warning fw-bold" style="font-size: 9.5px;">TOTAL HISAB</div>
+                          <div class="fw-black text-white fs-6" id="staffHisabTotalVal">₹0</div>
+                          <div class="text-white-50" style="font-size: 9px;">Petrol + Net Inc</div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
 
               <!-- ========================================== -->
               <!-- 5 CLICKABLE PERFORMANCE KPI CARDS SECTION  -->
@@ -2218,10 +2316,97 @@ function switchKpiPeriod(periodKey, btn) {
 }
 
 function renderKpiDashboard(periodKey) {
+  if (globalDashboardData && globalDashboardData.salesmanHisab) {
+    try { renderStaffTargetHisab(globalDashboardData.salesmanHisab); } catch(eSHisab) {}
+  }
   if (globalDashboardData && globalDashboardData.sixPillars) {
     try { render6PillarIncentives(globalDashboardData.sixPillars); } catch(ePillar) {}
   }
   if (globalDashboardData && globalDashboardData.fieldAttendance) {
+    try { updateFieldAttendanceHud(globalDashboardData.fieldAttendance); } catch(eHud) {}
+  }
+  renderKpiMetricsInner_(periodKey);
+}
+
+function renderStaffTargetHisab(h) {
+  var card = document.getElementById('staffTargetHisabCard');
+  if (!card) return;
+  if (!h) {
+    card.style.display = 'none';
+    return;
+  }
+  card.style.display = 'block';
+  var fmt = function(n) { return '₹' + Math.round(n || 0).toLocaleString('en-IN'); };
+
+  var elSub = document.getElementById('staffHisabCycleSub');
+  if (elSub) elSub.innerText = (h.monthLabel || 'This Month') + ' & ' + (h.quarterLabel || 'This Quarter') + ' • ' + (h.monthVisits || 0) + ' Visits, ' + (h.monthOrders || 0) + ' Orders';
+  var elSrc = document.getElementById('staffHisabTargetSrcBadge');
+  if (elSrc) elSrc.innerText = h.targetSource || 'Standard';
+
+  var mTitle = document.getElementById('staffMTargetTitle');
+  if (mTitle) mTitle.innerText = 'Month (' + (h.monthLabel || '') + ')';
+  var qTitle = document.getElementById('staffQTargetTitle');
+  if (qTitle) qTitle.innerText = 'Quarter (' + (h.quarterLabel || '') + ')';
+
+  var mPct = Number(h.monthPct || 0);
+  var qPct = Number(h.quarterPct || 0);
+  var elMPct = document.getElementById('staffMPctBadge');
+  var elQPct = document.getElementById('staffQPctBadge');
+  if (elMPct) {
+    elMPct.innerText = mPct + '%';
+    elMPct.className = 'badge ' + (mPct >= 100 ? 'bg-success' : (mPct >= 60 ? 'bg-primary' : 'bg-warning text-dark'));
+  }
+  if (elQPct) {
+    elQPct.innerText = qPct + '%';
+    elQPct.className = 'badge text-white';
+    elQPct.style.background = (qPct >= 100 ? '#16a34a' : '#7c3aed');
+  }
+
+  var elMAch = document.getElementById('staffMAchVal');
+  if (elMAch) elMAch.innerHTML = fmt(h.monthAchieved) + ' <span class="text-muted fw-normal" style="font-size:11px;">/ ' + fmt(h.monthTarget) + '</span>';
+  var elQAch = document.getElementById('staffQAchVal');
+  if (elQAch) elQAch.innerHTML = fmt(h.quarterAchieved) + ' <span class="text-muted fw-normal" style="font-size:11px;">/ ' + fmt(h.quarterTarget) + '</span>';
+
+  var elMBar = document.getElementById('staffMProgressBar');
+  if (elMBar) {
+    elMBar.style.width = Math.min(100, Math.max(0, mPct)) + '%';
+    elMBar.className = 'progress-bar ' + (mPct >= 100 ? 'bg-success' : 'bg-primary');
+  }
+  var elQBar = document.getElementById('staffQProgressBar');
+  if (elQBar) {
+    elQBar.style.width = Math.min(100, Math.max(0, qPct)) + '%';
+    elQBar.style.background = qPct >= 100 ? '#16a34a' : '#7c3aed';
+  }
+
+  var elMSub = document.getElementById('staffMSubText');
+  if (elMSub) {
+    var mTxt = h.monthRemaining > 0 ? (fmt(h.monthRemaining) + ' baki') : 'Target Achieved! 🎉';
+    if (h.monthDirectSales > 0) mTxt += ' • Direct: ' + fmt(h.monthDirectSales);
+    elMSub.innerText = mTxt;
+  }
+  var elQSub = document.getElementById('staffQSubText');
+  if (elQSub) {
+    var qTxt = h.quarterRemaining > 0 ? (fmt(h.quarterRemaining) + ' baki') : 'Quarter Target Achieved! 🎉';
+    if (h.quarterDirectSales > 0) qTxt += ' • Direct: ' + fmt(h.quarterDirectSales);
+    elQSub.innerText = qTxt;
+  }
+
+  var elPen = document.getElementById('staffHisabPenaltyBadge');
+  if (elPen) {
+    elPen.innerText = h.isDisqualified ? ('❌ Cancelled (' + (h.halfDaysCount || 0) + ' Half-Days)') : ('Half-Days: ' + (h.halfDaysCount || 0) + ' / 4 ✅');
+    elPen.className = 'badge ' + (h.isDisqualified ? 'bg-danger' : 'bg-success');
+  }
+  var elPet = document.getElementById('staffHisabPetrolVal');
+  if (elPet) elPet.innerText = fmt(h.petrolAllowance);
+  var elKmSub = document.getElementById('staffHisabKmSub');
+  if (elKmSub) elKmSub.innerText = (h.totalKm || 0).toFixed(1) + ' km @ ₹' + Number(h.kmRate || 2.5).toFixed(2);
+  var elInc = document.getElementById('staffHisabIncVal');
+  if (elInc) elInc.innerText = fmt(h.netIncentive);
+  var elGross = document.getElementById('staffHisabGrossSub');
+  if (elGross) elGross.innerText = 'Gross ' + fmt(h.grossIncentive);
+  var elTot = document.getElementById('staffHisabTotalVal');
+  if (elTot) elTot.innerText = fmt(h.totalPayableHisab);
+}
 
 function openFieldEmergencyModal() {
   var modalEl = document.getElementById('fieldEmergencyModal');
@@ -2375,9 +2560,6 @@ function render6PillarIncentives(sp) {
   }
 }
 
-    try { updateFieldAttendanceHud(globalDashboardData.fieldAttendance); } catch(eHud) {}
-  }
-
 function updateFieldAttendanceHud(att) {
   if (!att) return;
   var badge = document.getElementById('fieldAttBadge');
@@ -2430,6 +2612,7 @@ function updateFieldAttendanceHud(att) {
   }
 }
 
+function renderKpiMetricsInner_(periodKey) {
   if (!globalDashboardData || !globalDashboardData[periodKey]) return;
   var data = globalDashboardData[periodKey];
   var m = data.metrics || {};
@@ -3433,6 +3616,7 @@ function renderCeoDashboard(timeframeKey) {
   if (!cachedCeoServerData) return;
   var res = cachedCeoServerData;
   var key = timeframeKey || ceoSelectedTimeframe || 'today';
+  try { renderCeoSalesmanHisab(res); } catch(eCeoHisabUi) { console.warn('renderCeoSalesmanHisab:', eCeoHisabUi); }
   
   // Resolve current bucket data from res.buckets or res.timeframeBuckets or direct res
   var bucketData = null;
@@ -3607,6 +3791,13 @@ function renderCeoDashboard(timeframeKey) {
         '</div>' +
         '</div>' +
         '</div>' +
+        (staff.hisabSummary ? (
+          '<div class="mt-2 p-2 rounded border bg-white d-flex justify-content-between align-items-center flex-wrap gap-2" style="font-size:11px; cursor:pointer;" onclick="openStaffHisabDetailModal(\'' + safeStaffName + '\')">' +
+            '<span><i class="bi bi-calendar-month text-primary"></i> <b>Month:</b> ₹' + Number(staff.hisabSummary.monthAchieved || 0).toLocaleString('en-IN') + ' / ₹' + Number(staff.hisabSummary.monthTarget || 0).toLocaleString('en-IN') + ' <span class="badge bg-primary-subtle text-primary">' + (staff.hisabSummary.monthPct || 0) + '%</span></span>' +
+            '<span><i class="bi bi-calendar3" style="color:#7c3aed;"></i> <b>Qtr:</b> ₹' + Number(staff.hisabSummary.quarterAchieved || 0).toLocaleString('en-IN') + ' / ₹' + Number(staff.hisabSummary.quarterTarget || 0).toLocaleString('en-IN') + ' <span class="badge" style="background:#f3e8ff; color:#6b21a8;">' + (staff.hisabSummary.quarterPct || 0) + '%</span></span>' +
+            '<span class="fw-bold text-dark"><i class="bi bi-calculator text-success"></i> Hisab: ₹' + Number(staff.hisabSummary.totalPayableHisab || 0).toLocaleString('en-IN') + ' <small class="text-muted fw-normal">(Petrol ₹' + Number(staff.hisabSummary.petrolAllowance || 0).toLocaleString('en-IN') + ' + Inc ₹' + Number(staff.hisabSummary.netIncentive || 0).toLocaleString('en-IN') + ')</small></span>' +
+          '</div>'
+        ) : '') +
         '</div>' +
         '<div id="' + collapseId + '" class="collapse">' +
         '<div class="p-2">' + areasHtml + '</div>' +
@@ -5138,7 +5329,156 @@ window.logout = logout;
 window.loadStaffDashboard = loadStaffDashboard;
 window.switchKpiPeriod = switchKpiPeriod;
 window.renderKpiDashboard = renderKpiDashboard;
+function renderCeoSalesmanHisab(res) {
+  var bodyEl = document.getElementById('ceoSalesmanHisabBody');
+  var badgeEl = document.getElementById('ceoHisabPeriodBadge');
+  if (!bodyEl) return;
+  var list = (res && Array.isArray(res.salesmanHisabList)) ? res.salesmanHisabList : [];
+  if (list.length === 0) {
+    bodyEl.innerHTML = '<div class="p-3 text-center text-muted small border rounded bg-light">Salesman target &amp; hisab data sync ho raha hai — ek baar <b>Force Sync Data</b> press karein.</div>';
+    return;
+  }
+  if (badgeEl && list[0]) {
+    badgeEl.innerText = (list[0].monthLabel || 'MTD') + ' • ' + (list[0].quarterLabel || 'QTD');
+  }
+  var fmt = function(n) { return '₹' + Math.round(n || 0).toLocaleString('en-IN'); };
+  var html = '<div class="row g-3">';
+  list.forEach(function(h) {
+    var safeName = escapeHtmlAttr(h.name || '');
+    var dispName = escapeHtmlSafe(h.name || 'Sales Staff');
+    var mPct = Number(h.monthPct || 0);
+    var qPct = Number(h.quarterPct || 0);
+    var mBadgeCls = mPct >= 100 ? 'bg-success' : (mPct >= 60 ? 'bg-primary' : 'bg-warning text-dark');
+    var incStatusBadge = h.isDisqualified
+      ? '<span class="badge bg-danger" style="font-size:10px;">🔴 Cancelled (' + (h.halfDaysCount || 0) + ' Half-Days)</span>'
+      : '<span class="badge bg-success" style="font-size:10px;">🟢 Active (' + (h.halfDaysCount || 0) + '/4 Half-Days)</span>';
+
+    html += '<div class="col-12 col-lg-6">' +
+      '<div class="border rounded-3 p-3 h-100 shadow-xs" style="background:#f8fafc; cursor:pointer;" onclick="openStaffHisabDetailModal(\'' + safeName + '\')">' +
+        '<div class="d-flex justify-content-between align-items-start gap-2 mb-2 pb-2 border-bottom">' +
+          '<div>' +
+            '<div class="fw-black text-dark" style="font-size:14.5px;">' + dispName + (h.empId ? ' <span class="badge bg-light text-secondary border" style="font-size:10px;">' + escapeHtmlSafe(h.empId) + '</span>' : '') + '</div>' +
+            '<div class="text-muted" style="font-size:10.5px;">' + (h.monthVisits || 0) + ' Visits • ' + (h.monthOrders || 0) + ' Orders • Target: ' + escapeHtmlSafe(h.targetSource || 'Standard') + '</div>' +
+          '</div>' +
+          '<div class="text-end">' + incStatusBadge + '</div>' +
+        '</div>' +
+        '<div class="mb-2">' +
+          '<div class="d-flex justify-content-between align-items-center" style="font-size:11.5px;">' +
+            '<span class="fw-bold text-primary"><i class="bi bi-calendar-month"></i> Month (' + escapeHtmlSafe(h.monthLabel || '') + ')</span>' +
+            '<span><b>' + fmt(h.monthAchieved) + '</b> / ' + fmt(h.monthTarget) + ' <span class="badge ' + mBadgeCls + ' ms-1" style="font-size:10px;">' + mPct + '%</span></span>' +
+          '</div>' +
+          '<div class="progress my-1" style="height:7px; border-radius:999px;">' +
+            '<div class="progress-bar ' + (mPct >= 100 ? 'bg-success' : 'bg-primary') + '" style="width:' + Math.min(100, Math.max(0, mPct)) + '%;"></div>' +
+          '</div>' +
+          '<div class="d-flex justify-content-between text-muted" style="font-size:10px;">' +
+            '<span>' + (h.monthRemaining > 0 ? (fmt(h.monthRemaining) + ' baki') : 'Target Achieved! 🎯') + '</span>' +
+            (h.monthDirectSales > 0 ? ('<span>Direct Orders: ' + fmt(h.monthDirectSales) + '</span>') : '<span>Tap for full 6-Pillar Hisab</span>') +
+          '</div>' +
+        '</div>' +
+        '<div class="mb-2">' +
+          '<div class="d-flex justify-content-between align-items-center" style="font-size:11.5px;">' +
+            '<span class="fw-bold" style="color:#7c3aed;"><i class="bi bi-calendar3"></i> Quarter (' + escapeHtmlSafe(h.quarterLabel || '') + ')</span>' +
+            '<span><b>' + fmt(h.quarterAchieved) + '</b> / ' + fmt(h.quarterTarget) + ' <span class="badge text-white ms-1" style="background:' + (qPct >= 100 ? '#16a34a' : '#7c3aed') + '; font-size:10px;">' + qPct + '%</span></span>' +
+          '</div>' +
+          '<div class="progress my-1" style="height:7px; border-radius:999px;">' +
+            '<div class="progress-bar" style="width:' + Math.min(100, Math.max(0, qPct)) + '%; background:' + (qPct >= 100 ? '#16a34a' : '#7c3aed') + ';"></div>' +
+          '</div>' +
+          '<div class="text-muted" style="font-size:10px;">' + (h.quarterRemaining > 0 ? (fmt(h.quarterRemaining) + ' baki (' + (h.quarterOrders || 0) + ' orders)') : 'Quarter Target Achieved! 🎉') + '</div>' +
+        '</div>' +
+        '<div class="p-2 rounded text-white" style="background:linear-gradient(135deg,#0f172a,#1e293b); font-size:11px;">' +
+          '<div class="row g-1 text-center">' +
+            '<div class="col-4">' +
+              '<div class="text-white-50" style="font-size:9.5px;">Petrol (' + Number(h.totalKm || 0).toFixed(1) + ' km)</div>' +
+              '<div class="fw-bold text-info">' + fmt(h.petrolAllowance) + '</div>' +
+            '</div>' +
+            '<div class="col-4">' +
+              '<div class="text-white-50" style="font-size:9.5px;">Net Incentive</div>' +
+              '<div class="fw-bold text-warning">' + fmt(h.netIncentive) + ' <span class="text-white-50 fw-normal" style="font-size:9px;">(Gross ' + fmt(h.grossIncentive) + ')</span></div>' +
+            '</div>' +
+            '<div class="col-4">' +
+              '<div class="text-warning fw-bold" style="font-size:9.5px;">TOTAL HISAB</div>' +
+              '<div class="fw-black text-white">' + fmt(h.totalPayableHisab) + '</div>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+  });
+  html += '</div>';
+  bodyEl.innerHTML = html;
+}
+
+function openStaffHisabDetailModal(staffName) {
+  if (!cachedCeoServerData || !Array.isArray(cachedCeoServerData.salesmanHisabList)) return;
+  var targetUpper = String(staffName || '').trim().toUpperCase();
+  var h = cachedCeoServerData.salesmanHisabList.find(function(x) {
+    return String(x.name || '').trim().toUpperCase() === targetUpper;
+  });
+  if (!h) return;
+  var header = document.getElementById('perfModalHeader');
+  var title = document.getElementById('perfModalTitle');
+  var body = document.getElementById('perfModalBody');
+  if (!header || !title || !body) return;
+
+  var fmt = function(n) { return '₹' + Math.round(n || 0).toLocaleString('en-IN'); };
+  var p = h.pillars || {};
+  header.style.background = 'linear-gradient(135deg, #0f172a 0%, #1e293b 100%)';
+  title.innerHTML = '<i class="bi bi-calculator-fill text-warning me-1"></i> ' + escapeHtmlSafe(h.name) + ' — Target &amp; Hisab';
+
+  var html = '<div class="p-3">' +
+    '<div class="row g-2 mb-3">' +
+      '<div class="col-6">' +
+        '<div class="p-2.5 rounded border bg-light">' +
+          '<div class="text-muted fw-bold" style="font-size:10px;">MONTH (' + escapeHtmlSafe(h.monthLabel) + ')</div>' +
+          '<div class="fw-black text-primary fs-6">' + fmt(h.monthAchieved) + ' / ' + fmt(h.monthTarget) + '</div>' +
+          '<div class="small text-muted">' + (h.monthPct || 0) + '% Achieved • ' + (h.monthVisits || 0) + ' visits • ' + (h.monthOrders || 0) + ' orders</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="col-6">' +
+        '<div class="p-2.5 rounded border bg-light">' +
+          '<div class="text-muted fw-bold" style="font-size:10px;">QUARTER (' + escapeHtmlSafe(h.quarterLabel) + ')</div>' +
+          '<div class="fw-black fs-6" style="color:#7c3aed;">' + fmt(h.quarterAchieved) + ' / ' + fmt(h.quarterTarget) + '</div>' +
+          '<div class="small text-muted">' + (h.quarterPct || 0) + '% Achieved • ' + (h.quarterVisits || 0) + ' visits • ' + (h.quarterOrders || 0) + ' orders</div>' +
+        '</div>' +
+      '</div>' +
+    '</div>' +
+    '<h6 class="fw-bold text-dark mb-2"><i class="bi bi-receipt-cutoff text-success"></i> Monthly Hisab Breakdown</h6>' +
+    '<table class="table table-sm table-bordered mb-3" style="font-size:12px;">' +
+      '<tbody>' +
+        '<tr><td>1. Petrol / Travel (' + Number(h.totalKm || 0).toFixed(1) + ' km @ ₹' + Number(h.kmRate || 2.5).toFixed(2) + '/km, ' + (h.activeDays || 0) + ' days)</td><td class="text-end fw-bold">' + fmt(h.petrolAllowance) + '</td></tr>' +
+        '<tr><td>2. 6-Pillar Incentive (Gross Earned)</td><td class="text-end fw-bold">' + fmt(h.grossIncentive) + '</td></tr>' +
+        '<tr><td>3. Attendance Penalty Check (' + (h.halfDaysCount || 0) + ' / 4 Half-Days)</td><td class="text-end fw-bold ' + (h.isDisqualified ? 'text-danger' : 'text-success') + '">' + (h.isDisqualified ? 'Cancelled (>4 Half-Days)' : 'Active ✅') + '</td></tr>' +
+        '<tr><td>4. Net 6-Pillar Incentive Payable</td><td class="text-end fw-bold text-primary">' + fmt(h.netIncentive) + '</td></tr>' +
+        (h.basicSalary > 0 ? ('<tr><td>5. Basic Salary (Staff Master)</td><td class="text-end fw-bold">' + fmt(h.basicSalary) + '</td></tr>') : '') +
+        '<tr class="table-dark"><td><b>TOTAL PAYABLE HISAB</b></td><td class="text-end fw-black text-warning fs-6">' + fmt(h.totalPayableHisab) + '</td></tr>' +
+      '</tbody>' +
+    '</table>' +
+    '<h6 class="fw-bold text-dark mb-2"><i class="bi bi-trophy-fill text-warning"></i> 6-Pillar Incentive Details</h6>' +
+    '<div class="row g-2" style="font-size:11px;">' +
+      '<div class="col-6"><div class="p-2 border rounded"><b>1. New Activation:</b> ' + fmt(p.p1_newDealerActivation ? p.p1_newDealerActivation.total : 0) + ' (' + (p.p1_newDealerActivation ? p.p1_newDealerActivation.count : 0) + ' dealers)</div></div>' +
+      '<div class="col-6"><div class="p-2 border rounded"><b>2. AutoPay Mandates:</b> ' + fmt(p.p2_autoPayMandate ? p.p2_autoPayMandate.total : 0) + ' (' + (p.p2_autoPayMandate ? p.p2_autoPayMandate.count : 0) + ' active)</div></div>' +
+      '<div class="col-6"><div class="p-2 border rounded"><b>3. Dealer Targets:</b> ' + fmt(p.p3_dealerTargets ? p.p3_dealerTargets.total : 0) + ' (' + (p.p3_dealerTargets ? p.p3_dealerTargets.monthlyHits : 0) + 'M / ' + (p.p3_dealerTargets ? p.p3_dealerTargets.quarterBonus : 0) + 'Q)</div></div>' +
+      '<div class="col-6"><div class="p-2 border rounded"><b>4. Brand Depth:</b> ' + fmt(p.p4_multiBrandDepth ? p.p4_multiBrandDepth.total : 0) + ' (' + (p.p4_multiBrandDepth ? p.p4_multiBrandDepth.count : 0) + ' stores)</div></div>' +
+      '<div class="col-6"><div class="p-2 border rounded"><b>5. Beat Conversion:</b> ' + fmt(p.p5_beatConversion ? p.p5_beatConversion.total : 0) + ' (' + (p.p5_beatConversion ? p.p5_beatConversion.pct : 0) + '%)</div></div>' +
+      '<div class="col-6"><div class="p-2 border rounded"><b>6. Visit Milestone:</b> ' + fmt(p.p6_visitMilestone ? p.p6_visitMilestone.total : 0) + ' (' + (p.p6_visitMilestone ? p.p6_visitMilestone.count : 0) + ' visits)</div></div>' +
+    '</div>' +
+  '</div>';
+
+  body.innerHTML = html;
+  new bootstrap.Modal(document.getElementById('perfDetailModal')).show();
+}
+
 window.renderCeoDashboard = renderCeoDashboard;
+window.renderCeoSalesmanHisab = renderCeoSalesmanHisab;
+window.renderStaffTargetHisab = renderStaffTargetHisab;
+window.openStaffHisabDetailModal = openStaffHisabDetailModal;
+window.openFieldEmergencyModal = openFieldEmergencyModal;
+window.fetchEmergencyGps = fetchEmergencyGps;
+window.previewEmergencyPhoto = previewEmergencyPhoto;
+window.submitFieldEmergency = submitFieldEmergency;
+window.openTravelBreakdownModal = openTravelBreakdownModal;
+window.render6PillarIncentives = render6PillarIncentives;
+window.updateFieldAttendanceHud = updateFieldAttendanceHud;
 window.openPerfModal = openPerfModal;
 window.openCeoPerfModal = openCeoPerfModal;
 window.selectCeoTimeframe = selectCeoTimeframe;
