@@ -55,7 +55,8 @@ function doGet(e) {
         yesterdaySampleVisit: (stats.buckets.yesterday.companyVisitsList && stats.buckets.yesterday.companyVisitsList[0]) ? stats.buckets.yesterday.companyVisitsList[0] : null,
         todaySales: stats.buckets.today.metrics.totalSales,
         todayLeaderboard: stats.buckets.today.leaderboard.length,
-        thisYearVisits: stats.buckets.thisYear.metrics.totalVisits
+        thisYearVisits: stats.buckets.thisYear.metrics.totalVisits,
+        salesmanHisabList: stats.salesmanHisabList || []
       })).setMimeType(ContentService.MimeType.JSON);
     } catch(errCeo) {
       return ContentService.createTextOutput(JSON.stringify({
@@ -87,7 +88,9 @@ function doGet(e) {
         todayVisitsCount: dash.today.visitsList.length,
         todaySales: dash.today.sales,
         todayTravel: dash.today.travel,
-        todayCoverage: dash.today.routeCoverage
+        todayCoverage: dash.today.routeCoverage,
+        salesmanHisab: dash.salesmanHisab || null,
+        sixPillars: dash.sixPillars || null
       })).setMimeType(ContentService.MimeType.JSON);
     } catch(errStaff) {
       return ContentService.createTextOutput(JSON.stringify({
@@ -1082,7 +1085,7 @@ function getCEOStatsForRange(startTime, endTime, vData, allOrders) {
 function getCEOAllBuckets(forceFresh) {
   try {
     if (!forceFresh) {
-      var cachedCeoJson = cacheGetChunked("yash_ceo_buckets_cache_v2");
+      var cachedCeoJson = cacheGetChunked("yash_ceo_buckets_cache_v3");
       if (cachedCeoJson) {
         var parsedCeo = JSON.parse(cachedCeoJson);
         if (parsedCeo && parsedCeo.success && parsedCeo.buckets) {
@@ -1342,13 +1345,79 @@ function getCEOAllBuckets(forceFresh) {
     };
   }
 
+  var salesmanHisabList = [];
+  var hisabByStaffUpper = {};
+  try {
+    var rulesForCeo = getIncentiveRules();
+    var dealerGpsLookupCeo = getDealerGpsLookupMap();
+    var staffProfilesCeo = getStaffMasterSalesProfiles_();
+    var dmSheetCeo = getSheetSafely("Dealer Master");
+    var dmDataCeo = dmSheetCeo ? dmSheetCeo.getDataRange().getValues() : [];
+    var fMetaSheetCeo = getSheetSafely("Field Attendance Meta");
+    var fMetaDataCeo = fMetaSheetCeo ? fMetaSheetCeo.getDataRange().getValues() : [];
+    var preloadedCeo = {
+      opData: vData,
+      allOrders: allOrders,
+      dmData: dmDataCeo,
+      fMetaData: fMetaDataCeo,
+      staffProfiles: staffProfilesCeo
+    };
+
+    var monthLbMap = {};
+    var monthLb = (finalBuckets.thisMonth && finalBuckets.thisMonth.leaderboard) ? finalBuckets.thisMonth.leaderboard : [];
+    for (var mi = 0; mi < monthLb.length; mi++) {
+      monthLbMap[String(monthLb[mi].name || "").trim().toUpperCase()] = monthLb[mi];
+    }
+    var qtrLbMap = {};
+    var qtrLb = (finalBuckets.thisQuarter && finalBuckets.thisQuarter.leaderboard) ? finalBuckets.thisQuarter.leaderboard : [];
+    for (var qi = 0; qi < qtrLb.length; qi++) {
+      qtrLbMap[String(qtrLb[qi].name || "").trim().toUpperCase()] = qtrLb[qi];
+    }
+    var monthRawStaffData = (buckets.thisMonth && buckets.thisMonth.staffData) ? buckets.thisMonth.staffData : {};
+    var monthRawLookup = {};
+    for (var mrs in monthRawStaffData) {
+      monthRawLookup[String(mrs || "").trim().toUpperCase()] = monthRawStaffData[mrs];
+    }
+
+    for (var spIdx = 0; spIdx < staffProfilesCeo.list.length; spIdx++) {
+      var prof = staffProfilesCeo.list[spIdx];
+      var pKey = String(prof.name || "").trim().toUpperCase();
+      var mEntry = monthLbMap[pKey] || null;
+      var qEntry = qtrLbMap[pKey] || null;
+      var mRaw = monthRawLookup[pKey] || null;
+      var mTravelObj = computeStaffTravelForVisits_(mRaw ? mRaw.visitsList : [], dealerGpsLookupCeo, rulesForCeo.kmRate);
+      var spObj = calculate6PillarMonthlyIncentives(prof.name, now, preloadedCeo);
+      var hisabItem = buildSalesmanTargetAndHisabItem_(prof, mEntry, qEntry, mTravelObj, spObj, rulesForCeo, now);
+      salesmanHisabList.push(hisabItem);
+      hisabByStaffUpper[pKey] = hisabItem;
+    }
+
+    salesmanHisabList.sort(function(a, b) {
+      if (b.monthAchieved !== a.monthAchieved) return b.monthAchieved - a.monthAchieved;
+      return b.quarterAchieved - a.quarterAchieved;
+    });
+
+    for (var bk3 in finalBuckets) {
+      var lbArr = finalBuckets[bk3].leaderboard || [];
+      for (var li = 0; li < lbArr.length; li++) {
+        var lKey = String(lbArr[li].name || "").trim().toUpperCase();
+        if (hisabByStaffUpper[lKey]) {
+          lbArr[li].hisabSummary = hisabByStaffUpper[lKey];
+        }
+      }
+    }
+  } catch(eHisabCeo) {
+    Logger.log("CEO Salesman Hisab warning: " + eHisabCeo.message);
+  }
+
   var finalPayload = {
     success: true,
     allBuckets: true,
-    buckets: finalBuckets
+    buckets: finalBuckets,
+    salesmanHisabList: salesmanHisabList
   };
   try {
-    cachePutChunked("yash_ceo_buckets_cache_v2", JSON.stringify(finalPayload), 90);
+    cachePutChunked("yash_ceo_buckets_cache_v3", JSON.stringify(finalPayload), 90);
   } catch(eCeoSave) {}
   return finalPayload;
 }
@@ -1891,11 +1960,33 @@ function getStaffDashboardData(staffName) {
     dashboard.today.routeCoverage = { hasPunchedToday: false, primaryRoute: null, routes: [] };
   }
 
-    try {
+  try {
     dashboard.fieldAttendance = evaluateAndSyncDailyFieldAttendance(staffNameClean, new Date());
     dashboard.sixPillars = calculate6PillarMonthlyIncentives(staffNameClean, new Date());
   } catch(eFieldAtt) {
     Logger.log("Field attendance evaluation error: " + eFieldAtt.message);
+  }
+  try {
+    var sProfiles = getStaffMasterSalesProfiles_();
+    var matchedProf = sProfiles.byNameUpper[staffNameClean.toUpperCase()] || {
+      empId: "",
+      name: staffNameClean,
+      role: "Sales Boy",
+      monthTarget: 0,
+      quarterTarget: 0,
+      basicSalary: 0
+    };
+    dashboard.salesmanHisab = buildSalesmanTargetAndHisabItem_(
+      matchedProf,
+      dashboard.thisMonth,
+      dashboard.thisQuarter,
+      dashboard.thisMonth ? dashboard.thisMonth.travel : null,
+      dashboard.sixPillars,
+      rules,
+      new Date()
+    );
+  } catch(eStaffHisab) {
+    Logger.log("Staff salesmanHisab error: " + eStaffHisab.message);
   }
   return dashboard;
 }
@@ -3920,17 +4011,16 @@ function checkStaffDailyEmergencyApproved(staffName, dateObj) {
 // 6-PILLAR MONTHLY PERFORMANCE INCENTIVE ENGINE
 // =====================================================================
 
-function calculate6PillarMonthlyIncentives(staffName, targetDate) {
+function calculate6PillarMonthlyIncentives(staffName, targetDate, preloadedData) {
   try {
-    var ss = getActiveSpreadsheet();
     var staffClean = String(staffName || "").trim();
     if (!staffClean) return null;
-    
+
     var dateObj = targetDate ? new Date(targetDate) : new Date();
     var currentMonth = dateObj.getMonth();
     var currentYear = dateObj.getFullYear();
     var monthYearStr = (currentMonth + 1) + "/" + currentYear;
-    
+
     // Policy effective cycle starts December 2026 (01/12/2026)
     var isPolicyMonth = (currentYear > 2026 || (currentYear === 2026 && currentMonth >= 11));
     if (!isPolicyMonth) {
@@ -3955,18 +4045,33 @@ function calculate6PillarMonthlyIncentives(staffName, targetDate) {
       };
     }
 
-    var allOrders = getCachedExternalOrders() || [];
-    var opSheet = getSheetSafely("Daily Operation");
-    var opData = opSheet ? opSheet.getDataRange().getValues() : [];
+    var pre = preloadedData || {};
+    var allOrders = pre.allOrders || getCachedExternalOrders() || [];
+    var opData = pre.opData;
+    if (!opData) {
+      var opSheet = getSheetSafely("Daily Operation");
+      opData = opSheet ? opSheet.getDataRange().getValues() : [];
+    }
+    var dmData = pre.dmData;
+    if (!dmData) {
+      var dMaster = getSheetSafely("Dealer Master");
+      dmData = dMaster ? dMaster.getDataRange().getValues() : [];
+    }
+    var fMetaData = pre.fMetaData;
+    if (!fMetaData) {
+      var fMetaSheet = getSheetSafely("Field Attendance Meta");
+      fMetaData = fMetaSheet ? fMetaSheet.getDataRange().getValues() : [];
+    }
+    var staffProfiles = pre.staffProfiles || getStaffMasterSalesProfiles_();
     var staffLower = staffClean.toLowerCase();
-    
+
     // 1. Gather all visits for this staff in target month
     var monthlyVisitsCount = 0;
     var visitedDealersMonth = {};
     for (var v = 1; v < opData.length; v++) {
       var vStaff = String(opData[v][3] || "").trim().toLowerCase();
       if (vStaff !== staffLower) continue;
-      
+
       var vDate = extractDateSafe(opData[v][1]);
       if (!vDate) continue;
       if (vDate.getMonth() === currentMonth && vDate.getFullYear() === currentYear) {
@@ -3975,49 +4080,65 @@ function calculate6PillarMonthlyIncentives(staffName, targetDate) {
         if (dName) visitedDealersMonth[dName] = true;
       }
     }
-    
-    // 2. Gather all orders for this staff / assigned dealers
-    var staffOrdersMonth = [];
+
+    // 2. Gather all orders for this staff / visited dealers (ord.shop & ord.items supported)
+    var quarterStartMonth = Math.floor(currentMonth / 3) * 3;
+    var isQuarterCloseMonth = (currentMonth === 2 || currentMonth === 5 || currentMonth === 8 || currentMonth === 11);
     var dealerMonthSales = {};
     var dealerMonthBrands = {};
+    var dealerQuarterSales = {};
+    var dealerQuarterMonthHits = {};
     var allHistoricalOrdersByDealer = {};
-    
+
     for (var o = 0; o < allOrders.length; o++) {
       var ord = allOrders[o];
-      var oDate = extractDateSafe(ord.date);
+      var oDate = (ord.date instanceof Date) ? ord.date : (ord.timeMs ? new Date(ord.timeMs) : extractDateSafe(ord.date));
       if (!oDate) continue;
-      
-      var oDealer = String(ord.dealer || "").trim().toUpperCase();
+
+      var oDealer = String(ord.dealer || ord.shop || "").trim().toUpperCase();
       if (!oDealer) continue;
-      
+
+      var oAmt = Number(ord.amount) || 0;
       if (!allHistoricalOrdersByDealer[oDealer]) allHistoricalOrdersByDealer[oDealer] = [];
-      allHistoricalOrdersByDealer[oDealer].push({ date: oDate, amount: ord.amount || 0 });
-      
+      allHistoricalOrdersByDealer[oDealer].push({ date: oDate, amount: oAmt });
+
       var ordStaff = String(ord.staff || "").trim().toLowerCase();
       var isDirectOrderWithVisit = (visitedDealersMonth[oDealer] === true);
-      
+
       if (ordStaff === staffLower || isDirectOrderWithVisit) {
-        if (oDate.getMonth() === currentMonth && oDate.getFullYear() === currentYear) {
-          staffOrdersMonth.push(ord);
-          dealerMonthSales[oDealer] = (dealerMonthSales[oDealer] || 0) + (ord.amount || 0);
-          
-          var bName = String(ord.brand || "GENERAL").trim().toUpperCase();
+        var oMonth = oDate.getMonth();
+        var oYear = oDate.getFullYear();
+
+        if (oMonth === currentMonth && oYear === currentYear) {
+          dealerMonthSales[oDealer] = (dealerMonthSales[oDealer] || 0) + oAmt;
+
+          var ordBrands = extractBrandsFromOrder_(ord);
           if (!dealerMonthBrands[oDealer]) dealerMonthBrands[oDealer] = {};
-          dealerMonthBrands[oDealer][bName] = (dealerMonthBrands[oDealer][bName] || 0) + (ord.amount || 0);
+          var perBrandAmt = ordBrands.length > 0 ? (oAmt / ordBrands.length) : oAmt;
+          for (var bi = 0; bi < ordBrands.length; bi++) {
+            var br = ordBrands[bi];
+            dealerMonthBrands[oDealer][br] = (dealerMonthBrands[oDealer][br] || 0) + perBrandAmt;
+          }
+        }
+
+        if (oYear === currentYear && oMonth >= quarterStartMonth && oMonth <= currentMonth) {
+          dealerQuarterSales[oDealer] = (dealerQuarterSales[oDealer] || 0) + oAmt;
+          if (!dealerQuarterMonthHits[oDealer]) dealerQuarterMonthHits[oDealer] = {};
+          dealerQuarterMonthHits[oDealer][oMonth] = (dealerQuarterMonthHits[oDealer][oMonth] || 0) + oAmt;
         }
       }
     }
-    
+
     // --- PILLAR 1: NEW DEALER ACTIVATION (MOV >= 10,000 within 90 days: 100 + 150 + 200 = 450) ---
     var p1Total = 0;
     var p1ActivatedCount = 0;
     var p1List = [];
     var sixMonthsPriorMs = new Date(currentYear, currentMonth - 6, 1).getTime();
-    
+
     for (var dKey in dealerMonthSales) {
       var hist = allHistoricalOrdersByDealer[dKey] || [];
       hist.sort(function(a, b) { return a.date.getTime() - b.date.getTime(); });
-      
+
       var isNewDealer = true;
       var firstOrderInWindow = null;
       for (var h = 0; h < hist.length; h++) {
@@ -4029,62 +4150,68 @@ function calculate6PillarMonthlyIncentives(staffName, targetDate) {
           firstOrderInWindow = hist[h];
         }
       }
-      
+
       if (isNewDealer && firstOrderInWindow) {
-        p1ActivatedCount++;
         var qualifyingOrders = hist.filter(function(x) {
           var diffDays = (x.date.getTime() - firstOrderInWindow.date.getTime()) / (1000 * 60 * 60 * 24);
           return x.amount >= 10000 && diffDays <= 90;
         });
-        
+
         var dEarned = 0;
         if (qualifyingOrders.length >= 1) dEarned += 100;
         if (qualifyingOrders.length >= 2) dEarned += 150;
         if (qualifyingOrders.length >= 3) dEarned += 200;
-        
-        p1Total += dEarned;
-        p1List.push({ dealer: dKey, ordersCount: qualifyingOrders.length, earned: dEarned });
+
+        if (dEarned > 0) {
+          p1ActivatedCount++;
+          p1Total += dEarned;
+          p1List.push({ dealer: dKey, ordersCount: qualifyingOrders.length, earned: dEarned });
+        }
       }
     }
-    
+
     // --- PILLAR 2: DAILY COLLECTION (AutoPay Mandates: 200 Month 1 + 300 Month 2 = 500) ---
     var p2Total = 0;
     var p2Count = 0;
     try {
-      var dMaster = getSheetSafely("Dealer Master");
-      if (dMaster) {
-        var dmData = dMaster.getDataRange().getValues();
-        for (var dm = 1; dm < dmData.length; dm++) {
-          var dmStaff = String(dmData[dm][2] || "").trim().toLowerCase();
-          var dmAutoPay = String(dmData[dm][9] || dmData[dm][10] || "").trim().toUpperCase();
-          if (dmStaff === staffLower && (dmAutoPay === "ACTIVE" || dmAutoPay === "AUTOPAY" || dmAutoPay === "YES")) {
-            p2Count++;
-            p2Total += 500;
-          }
+      for (var dm = 1; dm < dmData.length; dm++) {
+        var dmAreaRaw = String(dmData[dm][2] || "").trim().toUpperCase().replace(/\s+/g, ' ');
+        var mappedOwner = (staffProfiles && staffProfiles.areaToStaff && dmAreaRaw) ? String(staffProfiles.areaToStaff[dmAreaRaw] || "").toLowerCase() : "";
+        var dmAutoPay = String(dmData[dm][9] || dmData[dm][10] || "").trim().toUpperCase();
+        if ((dmAreaRaw.toLowerCase() === staffLower || mappedOwner === staffLower) && (dmAutoPay === "ACTIVE" || dmAutoPay === "AUTOPAY" || dmAutoPay === "YES")) {
+          p2Count++;
+          p2Total += 500;
         }
       }
     } catch(eP2) {}
-    
+
     // --- PILLAR 3: DEALER MONTHLY & QUARTERLY TARGET (100/mo hit + 200 quarter bonus) ---
     var p3Total = 0;
     var p3MonthlyHitsCount = 0;
     var p3QuarterlyBonusCount = 0;
+    var targetVal = 15000;
     for (var dTargetKey in dealerMonthSales) {
       var salesVal = dealerMonthSales[dTargetKey];
-      var targetVal = 15000;
       if (salesVal >= targetVal) {
         p3MonthlyHitsCount++;
         p3Total += 100;
-        
-        if (currentMonth === 2 || currentMonth === 5 || currentMonth === 8 || currentMonth === 11) {
-          if (salesVal >= (targetVal * 3)) {
-            p3QuarterlyBonusCount++;
-            p3Total += 200;
-          }
+      }
+    }
+    if (isQuarterCloseMonth) {
+      for (var qKey in dealerQuarterSales) {
+        var qSalesVal = dealerQuarterSales[qKey] || 0;
+        var mHitsMap = dealerQuarterMonthHits[qKey] || {};
+        var mHits = 0;
+        for (var mh in mHitsMap) {
+          if (mHitsMap[mh] >= targetVal) mHits++;
+        }
+        if (qSalesVal >= (targetVal * 3) && mHits >= 2) {
+          p3QuarterlyBonusCount++;
+          p3Total += 200;
         }
       }
     }
-    
+
     // --- PILLAR 4: MULTI-BRAND DEPTH (>= 5,000 per brand: 3 brands = 50, 4 = 100, 5+ = 150) ---
     var p4Total = 0;
     var p4DealersCount = 0;
@@ -4094,7 +4221,7 @@ function calculate6PillarMonthlyIncentives(staffName, targetDate) {
       for (var bKey in brandsMap) {
         if (brandsMap[bKey] >= 5000) qualifyBrandsCount++;
       }
-      
+
       if (qualifyBrandsCount >= 5) {
         p4Total += 150;
         p4DealersCount++;
@@ -4106,7 +4233,7 @@ function calculate6PillarMonthlyIncentives(staffName, targetDate) {
         p4DealersCount++;
       }
     }
-    
+
     // --- PILLAR 5: MONTHLY BEAT CONVERSION (50% = 500, 60% = 800, 70% = 1000) ---
     var assignedBeatDealersCount = Math.max(1, Object.keys(visitedDealersMonth).length);
     var billed10kDealersCount = 0;
@@ -4118,7 +4245,7 @@ function calculate6PillarMonthlyIncentives(staffName, targetDate) {
     if (beatConversionPct >= 70) p5Total = 1000;
     else if (beatConversionPct >= 60) p5Total = 800;
     else if (beatConversionPct >= 50) p5Total = 500;
-    
+
     // --- PILLAR 6: MONTHLY VISIT MILESTONE (350+ = 500, 400+ = 1000 if conv >= 50%) ---
     var p6Total = 0;
     var p6Unlocked = (beatConversionPct >= 50);
@@ -4126,40 +4253,37 @@ function calculate6PillarMonthlyIncentives(staffName, targetDate) {
       if (monthlyVisitsCount >= 400) p6Total = 1000;
       else if (monthlyVisitsCount >= 350) p6Total = 500;
     }
-    
+
     var grossIncentive = p1Total + p2Total + p3Total + p4Total + p5Total + p6Total;
-    
+
     // --- PENALTY GATEKEEPER: > 4 Half-Days in month = INCENTIVE CANCELLED ---
     var halfDaysCount = 0;
     try {
-      var fMetaSheet = getSheetSafely("Field Attendance Meta");
-      if (fMetaSheet) {
-        var fData = fMetaSheet.getDataRange().getValues();
-        var policyEffDate = new Date(2026, 11, 1, 0, 0, 0, 0);
-        for (var r = 1; r < fData.length; r++) {
-          var rD = fData[r][0];
-          var rDObj = (rD instanceof Date) ? rD : extractDateSafe(rD);
-          if (!rDObj || rDObj.getTime() < policyEffDate.getTime()) continue;
-          if (rDObj.getMonth() === currentMonth && rDObj.getFullYear() === currentYear) {
-            var rStaff = String(fData[r][1] || "").trim().toLowerCase();
-            var rStatus = String(fData[r][11] || "").trim().toUpperCase();
-            if (rStaff === staffLower && rStatus.includes("HALF DAY")) {
-              halfDaysCount++;
-            }
+      var policyEffDate = new Date(2026, 11, 1, 0, 0, 0, 0);
+      for (var r = 1; r < fMetaData.length; r++) {
+        var rD = fMetaData[r][0];
+        var rDObj = (rD instanceof Date) ? rD : extractDateSafe(rD);
+        if (!rDObj || rDObj.getTime() < policyEffDate.getTime()) continue;
+        if (rDObj.getMonth() === currentMonth && rDObj.getFullYear() === currentYear) {
+          var rStaff = String(fMetaData[r][1] || "").trim().toLowerCase();
+          var rStatus = String(fMetaData[r][11] || "").trim().toUpperCase();
+          if (rStaff === staffLower && rStatus.includes("HALF DAY")) {
+            halfDaysCount++;
           }
         }
       }
     } catch(eHalf) {}
-    
+
     var isDisqualified = (halfDaysCount > 4);
     var netIncentive = isDisqualified ? 0 : grossIncentive;
-    var statusText = isDisqualified ? 
-      "❌ DISQUALIFIED: >4 Half Days (" + halfDaysCount + " penalties recorded)" : 
+    var statusText = isDisqualified ?
+      "❌ DISQUALIFIED: >4 Half Days (" + halfDaysCount + " penalties recorded)" :
       "🟢 INCENTIVE ACTIVE";
-      
+
     return {
       monthYear: monthYearStr,
       staffName: staffClean,
+      isPolicyActive: true,
       grossIncentive: grossIncentive,
       netIncentive: netIncentive,
       isDisqualified: isDisqualified,
@@ -4179,7 +4303,6 @@ function calculate6PillarMonthlyIncentives(staffName, targetDate) {
     return null;
   }
 }
-
 
 // =====================================================================
 // OUTSTANDING & LIVE DUES HELPERS (Tally Bill + Cash/VNV Smart Matcher)
@@ -4565,4 +4688,227 @@ function getAttendancePunchMap_() {
   }
   _cachedAttPunchMap = map;
   return map;
+}
+
+// =============================================================
+// SALESMAN MONTHLY / QUARTERLY TARGET & HISAB HELPERS
+// =============================================================
+
+function extractBrandsFromOrder_(ord) {
+  if (ord && ord.brand) {
+    var bDirect = String(ord.brand).trim().toUpperCase();
+    if (bDirect) return [bDirect];
+  }
+  var itemsStr = String((ord && ord.items) || "").trim();
+  if (!itemsStr) return ["GENERAL"];
+  var focusBrands = ["BOAT", "PORTRONICS", "GOBOULT", "BOULT", "VELOCITY", "HIKVISION", "AMBRANE", "ZEB", "ZEBRONICS", "ORAIMO", "NOISE", "FIREBOLTT", "HAMMER", "SYSKA"];
+  var found = [];
+  var parts = itemsStr.split(/[|,;\n]+/);
+  for (var i = 0; i < parts.length; i++) {
+    var seg = parts[i].trim().toUpperCase();
+    if (!seg) continue;
+    var matchedFocus = "";
+    for (var fb = 0; fb < focusBrands.length; fb++) {
+      if (seg.indexOf(focusBrands[fb]) !== -1) {
+        matchedFocus = focusBrands[fb] === "BOULT" ? "GOBOULT" : (focusBrands[fb] === "ZEB" ? "ZEBRONICS" : focusBrands[fb]);
+        break;
+      }
+    }
+    var tok = matchedFocus;
+    if (!tok) {
+      var words = seg.split(/\s+/);
+      if (words.length > 0) {
+        tok = words[0].replace(/[^A-Z]/g, '');
+      }
+    }
+    if (tok && tok.length >= 3 && found.indexOf(tok) === -1) {
+      found.push(tok);
+    }
+  }
+  return found.length > 0 ? found : ["GENERAL"];
+}
+
+function getStaffMasterSalesProfiles_() {
+  var list = [];
+  var byNameUpper = {};
+  var areaToStaff = {};
+  try {
+    var smSheet = getSheetSafely("Staff Master");
+    if (smSheet && smSheet.getLastRow() > 1) {
+      var smData = smSheet.getDataRange().getValues();
+      var headers = smData[0] || [];
+      var colMonthTgt = -1;
+      var colQuarterTgt = -1;
+      var colSalary = -1;
+      for (var c = 0; c < headers.length; c++) {
+        var h = String(headers[c] || "").toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (!h) continue;
+        if (colMonthTgt === -1 && (h.indexOf("monthlytarget") !== -1 || h.indexOf("monthtarget") !== -1 || h.indexOf("targetmonth") !== -1 || h === "target" || h === "salestarget")) {
+          colMonthTgt = c;
+        }
+        if (colQuarterTgt === -1 && (h.indexOf("quarterlytarget") !== -1 || h.indexOf("quartertarget") !== -1 || h.indexOf("targetquarter") !== -1 || h.indexOf("qtrtarget") !== -1)) {
+          colQuarterTgt = c;
+        }
+        if (colSalary === -1 && (h.indexOf("basicsalary") !== -1 || h.indexOf("monthlysalary") !== -1 || h === "salary" || h === "fixedsalary")) {
+          colSalary = c;
+        }
+      }
+
+      for (var r = 1; r < smData.length; r++) {
+        var sEmpId = String(smData[r][0] || "").trim();
+        var sName = String(smData[r][1] || "").trim();
+        var sRole = String(smData[r][5] || "").trim();
+        var sRoleLower = sRole.toLowerCase();
+        var sAreasRaw = String(smData[r][8] || "").trim();
+
+        if (sName && sAreasRaw) {
+          var areasArr = sAreasRaw.split(',');
+          for (var a = 0; a < areasArr.length; a++) {
+            var cleanA = areasArr[a].trim().toUpperCase().replace(/\s+/g, ' ');
+            if (cleanA && cleanA !== "#N/A" && cleanA !== "UNMAPPED") {
+              areaToStaff[cleanA] = sName;
+            }
+          }
+        }
+
+        if (sName && (sRoleLower.indexOf("sales") !== -1 || sRoleLower.indexOf("field") !== -1)) {
+          var mTgt = colMonthTgt !== -1 ? (parseFloat(String(smData[r][colMonthTgt] || "").replace(/[^0-9.]/g, '')) || 0) : 0;
+          var qTgt = colQuarterTgt !== -1 ? (parseFloat(String(smData[r][colQuarterTgt] || "").replace(/[^0-9.]/g, '')) || 0) : 0;
+          var bSal = colSalary !== -1 ? (parseFloat(String(smData[r][colSalary] || "").replace(/[^0-9.]/g, '')) || 0) : 0;
+          var prof = {
+            empId: sEmpId,
+            name: sName,
+            role: sRole || "Sales Boy",
+            areasRaw: sAreasRaw,
+            monthTarget: mTgt,
+            quarterTarget: qTgt,
+            basicSalary: bSal
+          };
+          list.push(prof);
+          byNameUpper[sName.toUpperCase()] = prof;
+        }
+      }
+    }
+  } catch (eProf) {
+    Logger.log("getStaffMasterSalesProfiles_ warning: " + eProf.message);
+  }
+  return { list: list, byNameUpper: byNameUpper, areaToStaff: areaToStaff };
+}
+
+function computeStaffTravelForVisits_(visitsList, dealerGpsLookup, kmRate) {
+  var visits = visitsList || [];
+  var rate = kmRate || 2.50;
+  if (visits.length === 0) {
+    return { totalKm: 0, allowance: 0, daysCount: 0, ratePerKm: rate };
+  }
+  var byDate = {};
+  var dateKeys = [];
+  for (var i = 0; i < visits.length; i++) {
+    var dStr = String(visits[i].dateStr || "").trim();
+    if (!dStr) continue;
+    if (!byDate[dStr]) {
+      byDate[dStr] = [];
+      dateKeys.push(dStr);
+    }
+    byDate[dStr].push(visits[i]);
+  }
+  var totalKm = 0;
+  for (var j = 0; j < dateKeys.length; j++) {
+    var dt = calculateDailyRouteDistance(byDate[dateKeys[j]], dealerGpsLookup, rate);
+    totalKm += (dt.totalKm || 0);
+  }
+  totalKm = Math.round(totalKm * 10) / 10;
+  return {
+    totalKm: totalKm,
+    allowance: Math.round(totalKm * rate),
+    daysCount: dateKeys.length,
+    ratePerKm: rate
+  };
+}
+
+function buildSalesmanTargetAndHisabItem_(profile, monthBucket, quarterBucket, monthTravelObj, sixPillarsObj, rules, nowDate) {
+  var now = nowDate || new Date();
+  var tz = (typeof Session !== "undefined" && Session.getScriptTimeZone) ? Session.getScriptTimeZone() : "Asia/Kolkata";
+  var monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  var monthLabel = monthNames[now.getMonth()] + " " + now.getFullYear();
+  var qNum = Math.floor(now.getMonth() / 3) + 1;
+  var quarterLabel = "Q" + qNum + " " + now.getFullYear();
+
+  var sheetMonthTarget = (profile && profile.monthTarget > 0) ? Math.round(profile.monthTarget) : 0;
+  var sheetQuarterTarget = (profile && profile.quarterTarget > 0) ? Math.round(profile.quarterTarget) : 0;
+  var monthTarget = sheetMonthTarget > 0 ? sheetMonthTarget : 600000;
+  var quarterTarget = sheetQuarterTarget > 0 ? sheetQuarterTarget : (monthTarget * 3);
+  var targetSource = sheetMonthTarget > 0 ? "Staff Master" : "Standard (₹6L/mo)";
+
+  var mMetrics = (monthBucket && monthBucket.metrics) ? monthBucket.metrics : {};
+  var qMetrics = (quarterBucket && quarterBucket.metrics) ? quarterBucket.metrics : {};
+
+  var monthAchieved = Math.round((mMetrics.revenue !== undefined ? mMetrics.revenue : (monthBucket ? monthBucket.sales : 0)) || 0);
+  var monthDirectSales = Math.round(mMetrics.unvisitedRevenue || 0);
+  var monthTotalSales = monthAchieved + monthDirectSales;
+  var monthOrders = (mMetrics.transactions !== undefined ? mMetrics.transactions : (monthBucket ? monthBucket.orders : 0)) || 0;
+  var monthVisits = (mMetrics.visits !== undefined ? mMetrics.visits : (monthBucket ? monthBucket.visits : 0)) || 0;
+  var monthUniqueDealers = mMetrics.uniqueDealersCount || 0;
+
+  var quarterAchieved = Math.round((qMetrics.revenue !== undefined ? qMetrics.revenue : (quarterBucket ? quarterBucket.sales : 0)) || 0);
+  var quarterDirectSales = Math.round(qMetrics.unvisitedRevenue || 0);
+  var quarterTotalSales = quarterAchieved + quarterDirectSales;
+  var quarterOrders = (qMetrics.transactions !== undefined ? qMetrics.transactions : (quarterBucket ? quarterBucket.orders : 0)) || 0;
+  var quarterVisits = (qMetrics.visits !== undefined ? qMetrics.visits : (quarterBucket ? quarterBucket.visits : 0)) || 0;
+
+  var monthPct = monthTarget > 0 ? Math.round((monthAchieved / monthTarget) * 100) : 0;
+  var quarterPct = quarterTarget > 0 ? Math.round((quarterAchieved / quarterTarget) * 100) : 0;
+  var monthRemaining = Math.max(0, monthTarget - monthAchieved);
+  var quarterRemaining = Math.max(0, quarterTarget - quarterAchieved);
+
+  var kmRate = (monthTravelObj && monthTravelObj.ratePerKm) ? monthTravelObj.ratePerKm : ((rules && rules.kmRate) || 2.50);
+  var totalKm = Number(((monthTravelObj && monthTravelObj.totalKm) || 0).toFixed(1));
+  var activeDays = (monthTravelObj && monthTravelObj.daysCount) || 0;
+  var petrolAllowance = Math.round((monthTravelObj && monthTravelObj.allowance !== undefined) ? monthTravelObj.allowance : (totalKm * kmRate));
+
+  var grossIncentive = sixPillarsObj ? Math.round(sixPillarsObj.grossIncentive || 0) : 0;
+  var netIncentive = sixPillarsObj ? Math.round(sixPillarsObj.netIncentive || 0) : 0;
+  var isDisqualified = sixPillarsObj ? Boolean(sixPillarsObj.isDisqualified) : false;
+  var halfDaysCount = sixPillarsObj ? (sixPillarsObj.halfDaysCount || 0) : 0;
+  var incentiveStatusText = sixPillarsObj ? (sixPillarsObj.statusText || "") : "";
+  var basicSalary = (profile && profile.basicSalary > 0) ? Math.round(profile.basicSalary) : 0;
+  var totalPayableHisab = petrolAllowance + netIncentive + basicSalary;
+
+  return {
+    empId: (profile && profile.empId) || "",
+    name: (profile && profile.name) || "",
+    role: (profile && profile.role) || "Sales Boy",
+    monthLabel: monthLabel,
+    quarterLabel: quarterLabel,
+    targetSource: targetSource,
+    monthTarget: monthTarget,
+    monthAchieved: monthAchieved,
+    monthDirectSales: monthDirectSales,
+    monthTotalSales: monthTotalSales,
+    monthPct: monthPct,
+    monthRemaining: monthRemaining,
+    monthOrders: monthOrders,
+    monthVisits: monthVisits,
+    monthUniqueDealers: monthUniqueDealers,
+    quarterTarget: quarterTarget,
+    quarterAchieved: quarterAchieved,
+    quarterDirectSales: quarterDirectSales,
+    quarterTotalSales: quarterTotalSales,
+    quarterPct: quarterPct,
+    quarterRemaining: quarterRemaining,
+    quarterOrders: quarterOrders,
+    quarterVisits: quarterVisits,
+    kmRate: kmRate,
+    totalKm: totalKm,
+    activeDays: activeDays,
+    petrolAllowance: petrolAllowance,
+    grossIncentive: grossIncentive,
+    netIncentive: netIncentive,
+    isDisqualified: isDisqualified,
+    halfDaysCount: halfDaysCount,
+    incentiveStatusText: incentiveStatusText,
+    basicSalary: basicSalary,
+    totalPayableHisab: totalPayableHisab,
+    pillars: (sixPillarsObj && sixPillarsObj.pillars) ? sixPillarsObj.pillars : null
+  };
 }
