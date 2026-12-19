@@ -983,25 +983,32 @@ window.loadAreasInBackground = function() {
                       <span class="badge bg-secondary" style="font-size: 10px;" id="staffHisabPenaltyBadge">Half-Days: 0/4</span>
                     </div>
                     <div class="row g-2 text-center" style="font-size: 11px;">
-                      <div class="col-4">
-                        <div class="p-1.5 rounded" style="background: rgba(255,255,255,0.08);">
+                      <div class="col-6 col-sm-3" id="staffHisabSalaryBox">
+                        <div class="p-1.5 rounded h-100" style="background: rgba(255,255,255,0.08);">
+                          <div class="text-white-50" style="font-size: 9.5px;">Basic Salary</div>
+                          <div class="fw-bold text-white fs-6" id="staffHisabSalaryVal">₹0</div>
+                          <div class="text-white-50" style="font-size: 9px;">Staff Master</div>
+                        </div>
+                      </div>
+                      <div class="col-6 col-sm-3">
+                        <div class="p-1.5 rounded h-100" style="background: rgba(255,255,255,0.08);">
                           <div class="text-white-50" style="font-size: 9.5px;">Petrol Allowance</div>
                           <div class="fw-bold text-info fs-6" id="staffHisabPetrolVal">₹0</div>
                           <div class="text-white-50" style="font-size: 9px;" id="staffHisabKmSub">0 km</div>
                         </div>
                       </div>
-                      <div class="col-4">
-                        <div class="p-1.5 rounded" style="background: rgba(255,255,255,0.08);">
+                      <div class="col-6 col-sm-3">
+                        <div class="p-1.5 rounded h-100" style="background: rgba(255,255,255,0.08);">
                           <div class="text-white-50" style="font-size: 9.5px;">6-Pillar Incentive</div>
                           <div class="fw-bold text-warning fs-6" id="staffHisabIncVal">₹0</div>
                           <div class="text-white-50" style="font-size: 9px;" id="staffHisabGrossSub">Gross ₹0</div>
                         </div>
                       </div>
-                      <div class="col-4">
-                        <div class="p-1.5 rounded border border-warning border-opacity-50" style="background: rgba(250,204,21,0.12);">
+                      <div class="col-6 col-sm-3">
+                        <div class="p-1.5 rounded border border-warning border-opacity-50 h-100" style="background: rgba(250,204,21,0.12);">
                           <div class="text-warning fw-bold" style="font-size: 9.5px;">TOTAL HISAB</div>
                           <div class="fw-black text-white fs-6" id="staffHisabTotalVal">₹0</div>
-                          <div class="text-white-50" style="font-size: 9px;">Petrol + Net Inc</div>
+                          <div class="text-white-50" style="font-size: 9px;" id="staffHisabFormulaSub">Sal + Pet + Inc</div>
                         </div>
                       </div>
                     </div>
@@ -2396,6 +2403,8 @@ function renderStaffTargetHisab(h) {
     elPen.innerText = h.isDisqualified ? ('❌ Cancelled (' + (h.halfDaysCount || 0) + ' Half-Days)') : ('Half-Days: ' + (h.halfDaysCount || 0) + ' / 4 ✅');
     elPen.className = 'badge ' + (h.isDisqualified ? 'bg-danger' : 'bg-success');
   }
+  var elSal = document.getElementById('staffHisabSalaryVal');
+  if (elSal) elSal.innerText = fmt(h.basicSalary);
   var elPet = document.getElementById('staffHisabPetrolVal');
   if (elPet) elPet.innerText = fmt(h.petrolAllowance);
   var elKmSub = document.getElementById('staffHisabKmSub');
@@ -2406,6 +2415,8 @@ function renderStaffTargetHisab(h) {
   if (elGross) elGross.innerText = 'Gross ' + fmt(h.grossIncentive);
   var elTot = document.getElementById('staffHisabTotalVal');
   if (elTot) elTot.innerText = fmt(h.totalPayableHisab);
+  var elForm = document.getElementById('staffHisabFormulaSub');
+  if (elForm) elForm.innerText = (h.basicSalary > 0 ? 'Sal + Pet + Inc' : 'Pet + Net Inc');
 }
 
 function openFieldEmergencyModal() {
@@ -3795,7 +3806,7 @@ function renderCeoDashboard(timeframeKey) {
           '<div class="mt-2 p-2 rounded border bg-white d-flex justify-content-between align-items-center flex-wrap gap-2" style="font-size:11px; cursor:pointer;" onclick="openStaffHisabDetailModal(\'' + safeStaffName + '\')">' +
             '<span><i class="bi bi-calendar-month text-primary"></i> <b>Month:</b> ₹' + Number(staff.hisabSummary.monthAchieved || 0).toLocaleString('en-IN') + ' / ₹' + Number(staff.hisabSummary.monthTarget || 0).toLocaleString('en-IN') + ' <span class="badge bg-primary-subtle text-primary">' + (staff.hisabSummary.monthPct || 0) + '%</span></span>' +
             '<span><i class="bi bi-calendar3" style="color:#7c3aed;"></i> <b>Qtr:</b> ₹' + Number(staff.hisabSummary.quarterAchieved || 0).toLocaleString('en-IN') + ' / ₹' + Number(staff.hisabSummary.quarterTarget || 0).toLocaleString('en-IN') + ' <span class="badge" style="background:#f3e8ff; color:#6b21a8;">' + (staff.hisabSummary.quarterPct || 0) + '%</span></span>' +
-            '<span class="fw-bold text-dark"><i class="bi bi-calculator text-success"></i> Hisab: ₹' + Number(staff.hisabSummary.totalPayableHisab || 0).toLocaleString('en-IN') + ' <small class="text-muted fw-normal">(Petrol ₹' + Number(staff.hisabSummary.petrolAllowance || 0).toLocaleString('en-IN') + ' + Inc ₹' + Number(staff.hisabSummary.netIncentive || 0).toLocaleString('en-IN') + ')</small></span>' +
+            '<span class="fw-bold text-dark"><i class="bi bi-calculator text-success"></i> Hisab: ₹' + Number(staff.hisabSummary.totalPayableHisab || 0).toLocaleString('en-IN') + ' <small class="text-muted fw-normal">(' + (staff.hisabSummary.basicSalary > 0 ? ('Sal ₹' + Number(staff.hisabSummary.basicSalary).toLocaleString('en-IN') + ' + ') : '') + 'Petrol ₹' + Number(staff.hisabSummary.petrolAllowance || 0).toLocaleString('en-IN') + ' + Inc ₹' + Number(staff.hisabSummary.netIncentive || 0).toLocaleString('en-IN') + ')</small></span>' +
           '</div>'
         ) : '') +
         '</div>' +
@@ -5387,15 +5398,19 @@ function renderCeoSalesmanHisab(res) {
         '</div>' +
         '<div class="p-2 rounded text-white" style="background:linear-gradient(135deg,#0f172a,#1e293b); font-size:11px;">' +
           '<div class="row g-1 text-center">' +
-            '<div class="col-4">' +
+            '<div class="col-6 col-sm-3">' +
+              '<div class="text-white-50" style="font-size:9.5px;">Basic Salary</div>' +
+              '<div class="fw-bold text-white">' + fmt(h.basicSalary) + '</div>' +
+            '</div>' +
+            '<div class="col-6 col-sm-3">' +
               '<div class="text-white-50" style="font-size:9.5px;">Petrol (' + Number(h.totalKm || 0).toFixed(1) + ' km)</div>' +
               '<div class="fw-bold text-info">' + fmt(h.petrolAllowance) + '</div>' +
             '</div>' +
-            '<div class="col-4">' +
+            '<div class="col-6 col-sm-3">' +
               '<div class="text-white-50" style="font-size:9.5px;">Net Incentive</div>' +
-              '<div class="fw-bold text-warning">' + fmt(h.netIncentive) + ' <span class="text-white-50 fw-normal" style="font-size:9px;">(Gross ' + fmt(h.grossIncentive) + ')</span></div>' +
+              '<div class="fw-bold text-warning">' + fmt(h.netIncentive) + ' <span class="text-white-50 fw-normal" style="font-size:9px;">(Gr ' + fmt(h.grossIncentive) + ')</span></div>' +
             '</div>' +
-            '<div class="col-4">' +
+            '<div class="col-6 col-sm-3">' +
               '<div class="text-warning fw-bold" style="font-size:9.5px;">TOTAL HISAB</div>' +
               '<div class="fw-black text-white">' + fmt(h.totalPayableHisab) + '</div>' +
             '</div>' +
