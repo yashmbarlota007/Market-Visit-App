@@ -4970,7 +4970,7 @@ function getOrCreatePromoterSaleLogsSheet_(ss) {
 
 function fetchPromoterProductsList_() {
   try {
-    var cached = cacheGetChunked("yash_promoter_products_v1");
+    var cached = cacheGetChunked("yash_promoter_products_v2");
     if (cached) {
       var parsed = JSON.parse(cached);
       if (parsed && Array.isArray(parsed) && parsed.length > 0) return parsed;
@@ -4981,11 +4981,21 @@ function fetchPromoterProductsList_() {
   try {
     var resp = UrlFetchApp.fetch(PROMOTER_PRODUCTS_API_URL, {
       method: "post",
-      contentType: "application/json",
+      contentType: "text/plain;charset=utf-8",
       payload: JSON.stringify({ action: "getProducts" }),
+      followRedirects: false,
       muteHttpExceptions: true
     });
-    if (resp.getResponseCode() === 200) {
+    var code = resp.getResponseCode();
+    if (code === 301 || code === 302 || code === 303 || code === 307 || code === 308) {
+      var headers = resp.getAllHeaders ? resp.getAllHeaders() : resp.getHeaders();
+      var loc = headers["Location"] || headers["location"];
+      if (loc) {
+        resp = UrlFetchApp.fetch(loc, { method: "get", muteHttpExceptions: true });
+        code = resp.getResponseCode();
+      }
+    }
+    if (code === 200) {
       var json = JSON.parse(resp.getContentText());
       var raw = (json && Array.isArray(json.data)) ? json.data : [];
       for (var i = 0; i < raw.length; i++) {
@@ -5004,7 +5014,7 @@ function fetchPromoterProductsList_() {
         });
       }
       if (products.length > 0) {
-        cachePutChunked("yash_promoter_products_v1", JSON.stringify(products), 300);
+        cachePutChunked("yash_promoter_products_v2", JSON.stringify(products), 300);
       }
     }
   } catch (eFetch) {
