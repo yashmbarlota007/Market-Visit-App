@@ -3632,7 +3632,7 @@ function doPost(e) {
     }
 
     var action = payload.action;
-    if (action === "getPromoterProducts" || action === "getPromoterShops" || action === "getPromoterDashboard" || action === "issuePromoterStock" || action === "recordPromoterSale" || action === "closePromoterBatch") {
+    if (action === "getPromoterProducts" || action === "getPromoterShops" || action === "getPromoterDashboard" || action === "issuePromoterStock" || action === "recordPromoterSale" || action === "recordPromoterCartSale" || action === "closePromoterBatch") {
       var promRes = handlePromoterApiAction_(action, payload);
       return ContentService.createTextOutput(JSON.stringify(promRes)).setMimeType(ContentService.MimeType.JSON);
     }
@@ -5383,6 +5383,124 @@ function handlePromoterApiAction_(action, payload) {
       return { success: true, soldQty: newSold, remainingQty: newRem, totalAmt: totalAmt };
     } finally {
       lock.releaseLock();
+    }
+  }
+
+  if (action === "recordPromoterCartSale") {
+    var cartItems = Array.isArray(payload.items) ? payload.items : [];
+    if (cartItems.length === 0) return { success: false, error: "Cart items required" };
+
+    var lockC = LockService.getScriptLock();
+    lockC.waitLock(10000);
+    try {
+      var ledgerC = getOrCreatePromoterLedgerSheet_(ss);
+      var saleLogC = getOrCreatePromoterSaleLogsSheet_(ss);
+      var lDataC = ledgerC.getDataRange().getValues();
+      var rowByBatch = {};
+      for (var rIdx = 1; rIdx < lDataC.length; rIdx++) {
+        var bKey = String(lDataC[rIdx][0] || "").trim();
+        if (bKey) rowByBatch[bKey] = { idx: rIdx, data: lDataC[rIdx] };
+      }
+
+      var validated = [];
+      var grandTotalAmt = 0;
+      for (var ci = 0; ci < cartItems.length; ci++) {
+        var cIt = cartItems[ci] || {};
+        var cBatchId = String(cIt.batchId || "").trim();
+        var cQty = parseInt(cIt.soldQty, 10) || 0;
+        var hit = rowByBatch[cBatchId];
+        if (!hit) return { success: false, error: "Batch not found: " + cBatchId };
+        if (String(hit.data[21] || "OPEN").trim().toUpperCase() !== "OPEN") {
+          return { success: false, error: String(hit.data[8] || cBatchId) + " already closed" };
+        }
+        var avail = Number(hit.data[14]) || 0;
+        if (cQty <= 0 || cQty > avail) {
+          return { success: false, error: String(hit.data[8] || cBatchId) + ": sirf " + avail + " pcs bache hain" };
+        }
+        var cRate = (cIt.rate !== undefined && cIt.rate !== "" && Number(cIt.rate) >= 0) ? Number(cIt.rate) : (Number(hit.data[9]) || 0);
+        var lineTotal = Math.round(cQty * cRate);
+        grandTotalAmt += lineTotal;
+        validated.push({ hit: hit, qty: cQty, rate: cRate, lineTotal: lineTotal });
+      }
+
+      var payModeC = String(payload.paymentMode || "Cash").trim();
+      var totCashC = Number(payload.cashAmt) || 0;
+      var totUpiC = Number(payload.upiAmt) || 0;
+      var totCredC = Number(payload.creditAmt) || 0;
+      if (totCashC === 0 && totUpiC === 0 && totCredC === 0 && grandTotalAmt > 0) {
+        if (payModeC === "UPI") totUpiC = grandTotalAmt;
+        else if (payModeC === "Credit") totCredC = grandTotalAmt;
+        else totCashC = grandTotalAmt;
+      }
+
+      var nowC = new Date();
+      var dStrC = Utilities.formatDate(nowC, tz, "dd/MM/yyyy");
+      var tStrC = Utilities.formatDate(nowC, tz, "hh:mm a");
+      var latC = String(payload.lat || "").trim();
+      var lngC = String(payload.lng || "").trim();
+      var gpsC = (latC && lngC) ? (latC + "," + lngC) : "";
+      var mapsUrlC = gpsC ? ("https://www.google.com/maps?q=" + gpsC) : "";
+      var custC = String(payload.customer || "Walk-in").trim();
+      var phoneC = String(payload.phone || "").trim();
+      var notesC = String(payload.notes || "").trim();
+
+      var saleAppendRows = [];
+      var gpsPingStaff = "";
+      var remCash = totCashC, remUpi = totUpiC, remCred = totCredC;
+
+      for (var vi = 0; vi < validated.length; vi++) {
+        var v = validated[vi];
+        var dRow = v.hit.data;
+        var sRowNum = v.hit.idx + 1;
+        var share = (vi === validated.length - 1) ? 1 : (grandTotalAmt > 0 ? (v.lineTotal / grandTotalAmt) : (1 / validated.length));
+        var lcCash = (vi === validated.length - 1) ? remCash : Math.round(totCashC * share);
+        var lcUpi = (vi === validated.length - 1) ? remUpi : Math.round(totUpiC * share);
+        var lcCred = (vi === validated.length - 1) ? remCred : Math.round(totCredC * share);
+        remCash -= lcCash; remUpi -= lcUpi; remCred -= lcCred;
+
+        var newSoldQty = (Number(dRow[11]) || 0) + v.qty;
+        var newRemQty = (Number(dRow[14]) || 0) - v.qty;
+        ledgerC.getRange(sRowNum, 12).setValue(newSoldQty);
+        ledgerC.getRange(sRowNum, 15).setValue(newRemQty);
+        ledgerC.getRange(sRowNum, 16).setValue((Number(dRow[15]) || 0) + v.lineTotal);
+        ledgerC.getRange(sRowNum, 17).setValue((Number(dRow[16]) || 0) + lcCash);
+        ledgerC.getRange(sRowNum, 18).setValue((Number(dRow[17]) || 0) + lcUpi);
+        ledgerC.getRange(sRowNum, 19).setValue((Number(dRow[18]) || 0) + lcCred);
+
+        var pNameRow = String(dRow[3] || "").trim();
+        if (!gpsPingStaff && pNameRow) gpsPingStaff = pNameRow;
+
+        saleAppendRows.push([
+          "PS-" + nowC.getTime() + "-" + (vi + 1),
+          String(dRow[0] || ""),
+          dStrC,
+          tStrC,
+          pNameRow,
+          String(dRow[6] || ""),
+          String(dRow[8] || ""),
+          v.qty,
+          v.rate,
+          v.lineTotal,
+          payModeC,
+          lcCash,
+          lcUpi,
+          lcCred,
+          custC,
+          phoneC,
+          gpsC,
+          mapsUrlC,
+          notesC
+        ]);
+      }
+      if (saleAppendRows.length > 0) {
+        saleLogC.getRange(saleLogC.getLastRow() + 1, 1, saleAppendRows.length, 19).setValues(saleAppendRows);
+      }
+      if (latC && lngC && gpsPingStaff) {
+        try { updateStaffLiveLocation(gpsPingStaff, parseFloat(latC), parseFloat(lngC), 0, 15); } catch (eG) {}
+      }
+      return { success: true, itemsCount: saleAppendRows.length, totalAmt: grandTotalAmt };
+    } finally {
+      lockC.releaseLock();
     }
   }
 
