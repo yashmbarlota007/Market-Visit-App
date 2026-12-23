@@ -121,11 +121,39 @@ function doGet(e) {
       if (sOut) {
         outSample = sOut.getDataRange().getValues().slice(0, 3);
       }
+      var smDiag = [];
+      var smSheetDiag = getSheetSafely("Staff Master");
+      if (smSheetDiag && smSheetDiag.getLastRow() > 1) {
+        var smVals = smSheetDiag.getDataRange().getValues();
+        for (var si = 1; si < smVals.length; si++) {
+          smDiag.push({ empId: smVals[si][0], name: smVals[si][1], role: smVals[si][5], areas: String(smVals[si][8] || "").slice(0, 180) });
+        }
+      }
+      var extStaffDiag = [];
+      try {
+        var extSsD = SpreadsheetApp.openById('1np1XfpYjqXcbbNwT7_Q3XzmxxGrcYKacXQV04p1ilYw');
+        var extStD = extSsD.getSheetByName('Staff');
+        if (extStD && extStD.getLastRow() > 1) {
+          var esVals = extStD.getDataRange().getValues();
+          for (var ei = 1; ei < esVals.length; ei++) {
+            extStaffDiag.push({ empId: esVals[ei][0], name: esVals[ei][1], role: esVals[ei][5], areas: String(esVals[ei][8] || "").slice(0, 180) });
+          }
+        }
+      } catch(eExtD) {}
+      var ordStaffCounts = {};
+      var ordFresh = fetchAndMapOrders();
+      for (var oi = 0; oi < ordFresh.length; oi++) {
+        var os = ordFresh[oi].staff || "Unknown";
+        ordStaffCounts[os] = (ordStaffCounts[os] || 0) + 1;
+      }
       return ContentService.createTextOutput(JSON.stringify({
         outstandingRows: sOut ? sOut.getLastRow() : 0,
         outstandingSample: outSample,
         gpsRows: sGps ? sGps.getLastRow() : 0,
         masterRows: sMaster ? sMaster.getLastRow() : 0,
+        staffMasterRows: smDiag,
+        extStaffRows: extStaffDiag,
+        freshOrderStaffCounts: ordStaffCounts,
         dealersInArea: getDealersByArea(e.parameter.area || "Sawedi + Balikashram Road"),
         allAreas: getAreas()
       })).setMimeType(ContentService.MimeType.JSON);
@@ -463,13 +491,20 @@ function fetchAndMapOrders() {
     if (staffSheet) {
       var staffData = staffSheet.getDataRange().getValues();
       for (var i = 1; i < staffData.length; i++) {
-        var staffName = String(staffData[i][1]).trim(); 
+        var staffName = String(staffData[i][1] || "").trim(); 
+        var staffRole = String(staffData[i][5] || "").trim().toLowerCase();
         var areaStr = String(staffData[i][8] || "").trim(); 
-        if (staffName && areaStr) {
-          var areas = areaStr.split(',');
-          for (var k = 0; k < areas.length; k++) {
-            var cleanArea = areas[k].trim().toUpperCase().replace(/\s+/g, ' ');
-            if (cleanArea && cleanArea !== "#N/A" && cleanArea !== "UNMAPPED") {
+        // Only credit area orders to primary Sales Boy / Field Reps (exclude Promoters/Office roles from overwriting Sales Boy beats)
+        if (!staffName || !areaStr) continue;
+        if (staffRole && staffRole.indexOf("promot") !== -1) continue;
+        var isSalesBoy = (!staffRole || staffRole.indexOf("sales") !== -1 || staffRole.indexOf("field") !== -1);
+        if (!isSalesBoy) continue;
+
+        var areas = areaStr.split(',');
+        for (var k = 0; k < areas.length; k++) {
+          var cleanArea = areas[k].trim().toUpperCase().replace(/\s+/g, ' ');
+          if (cleanArea && cleanArea !== "#N/A" && cleanArea !== "UNMAPPED") {
+            if (!areaToStaff[cleanArea]) {
               areaToStaff[cleanArea] = staffName;
             }
           }
@@ -601,7 +636,7 @@ function cacheGetChunked(key) {
 
 function getCachedExternalOrders() {
   try {
-    var cached = cacheGetChunked("yash_cached_orders_v116");
+    var cached = cacheGetChunked("yash_cached_orders_v117");
     if (cached) {
       var parsed = JSON.parse(cached);
       if (parsed && Array.isArray(parsed) && parsed.length > 0) {
@@ -628,7 +663,7 @@ function getCachedExternalOrders() {
           staff: o.staff
         };
       });
-      cachePutChunked("yash_cached_orders_v116", JSON.stringify(serializeList), 900);
+      cachePutChunked("yash_cached_orders_v117", JSON.stringify(serializeList), 900);
     }
   } catch(eCacheSave) {
     Logger.log("Order cache save warning: " + eCacheSave.message);
@@ -1093,7 +1128,7 @@ function getCEOStatsForRange(startTime, endTime, vData, allOrders) {
 function getCEOAllBuckets(forceFresh) {
   try {
     if (!forceFresh) {
-      var cachedCeoJson = cacheGetChunked("yash_ceo_buckets_cache_v3");
+      var cachedCeoJson = cacheGetChunked("yash_ceo_buckets_cache_v4");
       if (cachedCeoJson) {
         var parsedCeo = JSON.parse(cachedCeoJson);
         if (parsedCeo && parsedCeo.success && parsedCeo.buckets) {
@@ -1425,7 +1460,7 @@ function getCEOAllBuckets(forceFresh) {
     salesmanHisabList: salesmanHisabList
   };
   try {
-    cachePutChunked("yash_ceo_buckets_cache_v3", JSON.stringify(finalPayload), 90);
+    cachePutChunked("yash_ceo_buckets_cache_v4", JSON.stringify(finalPayload), 90);
   } catch(eCeoSave) {}
   return finalPayload;
 }
@@ -2120,6 +2155,7 @@ function generateWhatsAppEOD(staffName) {
   var dash = getStaffDashboardData(staffName);
   var rules = (dash && dash.rules) ? dash.rules : getIncentiveRules();
   var staffNameClean = String(staffName || "").trim();
+  var staffLower = staffNameClean.toLowerCase();
   
   var todayVisits = [];
   var visitedDealersToday = [];
@@ -2140,7 +2176,7 @@ function generateWhatsAppEOD(staffName) {
     var timesArray = [];
     
     for (var i = 1; i < vData.length; i++) {
-      if (String(vData[i][3]).trim() === staffNameClean) {
+      if (String(vData[i][3] || "").trim().toLowerCase() === staffLower) {
         var dObj = extractDateSafe(vData[i][1]);
         
         if (dObj && dObj.getTime() === todayTime) {
@@ -2200,7 +2236,7 @@ function generateWhatsAppEOD(staffName) {
     }
   }
 
-  var allOrders = fetchAndMapOrders();
+  var allOrders = getCachedExternalOrders();
   var orderDealersToday = [];
   var rankMap = {}; 
 
@@ -2213,7 +2249,7 @@ function generateWhatsAppEOD(staffName) {
       }
       rankMap[ordStaffClean] += (ord.amount || 0);
       
-      if (ordStaffClean === staffNameClean && ord.shop) {
+      if (ordStaffClean.toLowerCase() === staffLower && ord.shop) {
         var clnShop = ord.shop.toUpperCase().replace(/[^A-Z0-9]/g, '');
         orderDealersToday.push(clnShop);
       }
@@ -2221,7 +2257,7 @@ function generateWhatsAppEOD(staffName) {
   }
     
   var sortedStaff = Object.keys(rankMap).sort(function(a, b) { return rankMap[b] - rankMap[a]; });
-  var myRank = sortedStaff.indexOf(staffNameClean) + 1;
+  var myRank = sortedStaff.findIndex ? (sortedStaff.findIndex(function(x){ return x.toLowerCase() === staffLower; }) + 1) : (sortedStaff.indexOf(staffNameClean) + 1);
   var todaySales = (dash.today && dash.today.sales) ? dash.today.sales : 0;
   if (myRank === 0 && todaySales > 0) myRank = 1; 
   
@@ -2716,7 +2752,9 @@ function generateMorningBriefing(areaName) {
   if (staffSheet) {
     var sData = staffSheet.getDataRange().getValues();
     for (var i = 1; i < sData.length; i++) {
-      var sAreas = String(sData[i][8]).toUpperCase();
+      var sRoleMb = String(sData[i][5] || "").toLowerCase();
+      if (sRoleMb.indexOf("promot") !== -1) continue;
+      var sAreas = String(sData[i][8] || "").toUpperCase();
       if (sAreas.includes(areaClean)) {
         staffName = String(sData[i][1]).trim();
         break;
@@ -4773,11 +4811,11 @@ function getStaffMasterSalesProfiles_() {
         var sRoleLower = sRole.toLowerCase();
         var sAreasRaw = String(smData[r][8] || "").trim();
 
-        if (sName && sAreasRaw) {
+        if (sName && sAreasRaw && sRoleLower.indexOf("promot") === -1 && (sRoleLower.indexOf("sales") !== -1 || sRoleLower.indexOf("field") !== -1)) {
           var areasArr = sAreasRaw.split(',');
           for (var a = 0; a < areasArr.length; a++) {
             var cleanA = areasArr[a].trim().toUpperCase().replace(/\s+/g, ' ');
-            if (cleanA && cleanA !== "#N/A" && cleanA !== "UNMAPPED") {
+            if (cleanA && cleanA !== "#N/A" && cleanA !== "UNMAPPED" && !areaToStaff[cleanA]) {
               areaToStaff[cleanA] = sName;
             }
           }
