@@ -3632,7 +3632,7 @@ function doPost(e) {
     }
 
     var action = payload.action;
-    if (action === "getPromoterProducts" || action === "getPromoterShops" || action === "getPromoterDashboard" || action === "issuePromoterStock" || action === "recordPromoterSale" || action === "recordPromoterCartSale" || action === "closePromoterBatch") {
+    if (action === "getPromoterProducts" || action === "getPromoterShops" || action === "getPromoterDashboard" || action === "issuePromoterStock" || action === "recordPromoterSale" || action === "recordPromoterCartSale" || action === "closePromoterBatch" || action === "getDealerPromoterStock" || action === "updateDealerPromoterStockAudit") {
       var promRes = handlePromoterApiAction_(action, payload);
       return ContentService.createTextOutput(JSON.stringify(promRes)).setMimeType(ContentService.MimeType.JSON);
     }
@@ -5358,8 +5358,9 @@ function handlePromoterApiAction_(action, payload) {
       var mapsUrl = gps ? ("https://www.google.com/maps?q=" + gps) : "";
       var promName = String(row[3] || "").trim();
 
+      var saleIdSingle = "PS-" + now.getTime();
       saleLog.appendRow([
-        "PS-" + now.getTime(),
+        saleIdSingle,
         batchId,
         dStr,
         tStr,
@@ -5379,6 +5380,25 @@ function handlePromoterApiAction_(action, payload) {
         mapsUrl,
         String(payload.notes || "").trim()
       ]);
+
+      var saleRecId = "PS-" + now.getTime();
+      try {
+        appendDealerPromoterStockRecords_(ss, [{
+          saleId: saleRecId,
+          batchId: batchId,
+          dateGiven: dStr,
+          timeGiven: tStr,
+          promoterName: promName,
+          shopName: String(payload.customer || "Walk-in").trim(),
+          itemCode: String(row[6] || "").trim(),
+          brand: String(row[7] || "").trim(),
+          productName: String(row[8] || "").trim(),
+          rate: rate,
+          totalAmt: totalAmt,
+          paymentMode: payMode,
+          qtyGiven: soldQty
+        }]);
+      } catch (eDps1) { Logger.log("DPS single log warn: " + eDps1.message); }
 
       if (lat && lng && promName) {
         try { updateStaffLiveLocation(promName, parseFloat(lat), parseFloat(lng), 0, 15); } catch (eGps) {}
@@ -5498,6 +5518,29 @@ function handlePromoterApiAction_(action, payload) {
       }
       if (saleAppendRows.length > 0) {
         saleLogC.getRange(saleLogC.getLastRow() + 1, 1, saleAppendRows.length, 19).setValues(saleAppendRows);
+        try {
+          var dpsItems = [];
+          for (var di = 0; di < validated.length; di++) {
+            var vd = validated[di];
+            var dr = vd.hit.data;
+            dpsItems.push({
+              saleId: saleAppendRows[di][0],
+              batchId: String(dr[0] || ""),
+              dateGiven: dStrC,
+              timeGiven: tStrC,
+              promoterName: String(dr[3] || "").trim(),
+              shopName: custC,
+              itemCode: String(dr[6] || "").trim(),
+              brand: String(dr[7] || "").trim(),
+              productName: String(dr[8] || "").trim(),
+              rate: vd.rate,
+              totalAmt: vd.lineTotal,
+              paymentMode: payModeC,
+              qtyGiven: vd.qty
+            });
+          }
+          appendDealerPromoterStockRecords_(ss, dpsItems);
+        } catch (eDpsC) { Logger.log("DPS cart sync warn: " + eDpsC.message); }
       }
       if (latC && lngC && gpsPingStaff) {
         try { updateStaffLiveLocation(gpsPingStaff, parseFloat(latC), parseFloat(lngC), 0, 15); } catch (eG) {}
@@ -5554,5 +5597,305 @@ function handlePromoterApiAction_(action, payload) {
     }
   }
 
+  if (action === "getDealerPromoterStock") {
+    return {
+      success: true,
+      records: getDealerPromoterStockList(payload.shopName || "")
+    };
+  }
+
+  if (action === "updateDealerPromoterStockAudit") {
+    return updateDealerPromoterStockAudit_(payload);
+  }
+
   return { success: false, error: "Unknown promoter action: " + action };
+}
+
+// =============================================================
+// DEALER-PROMOTER SECONDARY STOCK & SELL-OUT TRACKING ENGINE
+// =============================================================
+
+function getOrCreateDealerPromoterStockSheet_(ss) {
+  if (!ss) ss = getActiveSpreadsheet();
+  var sheet = getSheetSafely("Dealer Promoter Stock");
+  if (!sheet && ss) {
+    sheet = ss.insertSheet("Dealer Promoter Stock");
+    sheet.appendRow([
+      "RecordId", "SaleId", "BatchId", "DateGiven", "TimeGiven",
+      "PromoterName", "ShopName", "Area", "ItemCode", "Brand",
+      "ProductName", "Rate", "TotalAmt", "PaymentMode",
+      "QtyGiven", "QtySoldToCustomer", "QtyInShop",
+      "LastCheckedBy", "LastCheckDate", "LastCheckGPS", "Status", "CheckHistory"
+    ]);
+    sheet.getRange(1, 1, 1, 22).setFontWeight("bold").setBackground("#1e3a8a").setFontColor("#ffffff");
+    sheet.setFrozenRows(1);
+    _executionSheetCache["dealer promoter stock"] = sheet;
+  }
+  return sheet;
+}
+
+function lookupDealerAreaMap_() {
+  var map = {};
+  try {
+    var dm = getSheetSafely("Dealer Master");
+    if (dm && dm.getLastRow() > 1) {
+      var data = dm.getDataRange().getValues();
+      for (var i = 1; i < data.length; i++) {
+        var name = String(data[i][1] || "").trim();
+        var area = String(data[i][2] || "").trim();
+        if (name) {
+          map[canonDealerStr_(name)] = area;
+          map[name.toUpperCase()] = area;
+        }
+      }
+    }
+  } catch (e) {}
+  return map;
+}
+
+function appendDealerPromoterStockRecords_(ss, items) {
+  if (!items || items.length === 0) return;
+  var sheet = getOrCreateDealerPromoterStockSheet_(ss);
+  if (!sheet) return;
+  var areaMap = lookupDealerAreaMap_();
+  var nowMs = new Date().getTime();
+  var rows = [];
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i] || {};
+    var sName = String(it.shopName || "").trim();
+    var qty = parseInt(it.qtyGiven, 10) || 0;
+    if (!sName || qty <= 0) continue;
+    var area = it.area || areaMap[sName.toUpperCase()] || areaMap[canonDealerStr_(sName)] || "";
+    var recId = "DPS-" + nowMs + "-" + (i + 1);
+    rows.push([
+      recId,
+      String(it.saleId || ""),
+      String(it.batchId || ""),
+      String(it.dateGiven || ""),
+      String(it.timeGiven || ""),
+      String(it.promoterName || ""),
+      sName,
+      area,
+      String(it.itemCode || ""),
+      String(it.brand || ""),
+      String(it.productName || ""),
+      Number(it.rate) || 0,
+      Number(it.totalAmt) || 0,
+      String(it.paymentMode || "Cash"),
+      qty,
+      0,
+      qty,
+      "",
+      "",
+      "",
+      "IN SHOP",
+      ""
+    ]);
+  }
+  if (rows.length > 0) {
+    sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, 22).setValues(rows);
+  }
+}
+
+function backfillExistingPromoterSalesToDealerStock_(ss, dpsSheet) {
+  try {
+    if (!dpsSheet || dpsSheet.getLastRow() > 1) return;
+    var saleSheet = getSheetSafely("Promoter Sale Logs");
+    if (!saleSheet || saleSheet.getLastRow() <= 1) return;
+    var ledger = getSheetSafely("Promoter Stock Ledger");
+    var brandByBatch = {};
+    if (ledger && ledger.getLastRow() > 1) {
+      var lData = ledger.getDataRange().getValues();
+      for (var li = 1; li < lData.length; li++) {
+        brandByBatch[String(lData[li][0] || "").trim()] = String(lData[li][7] || "").trim();
+      }
+    }
+    var tz = (typeof Session !== "undefined" && Session.getScriptTimeZone) ? Session.getScriptTimeZone() : "Asia/Kolkata";
+    var sData = saleSheet.getDataRange().getValues();
+    var toSync = [];
+    for (var i = 1; i < sData.length; i++) {
+      var sr = sData[i];
+      var sId = String(sr[0] || "").trim();
+      var bId = String(sr[1] || "").trim();
+      var shop = String(sr[14] || "").trim();
+      var q = parseInt(sr[7], 10) || 0;
+      if (!sId || !shop || q <= 0) continue;
+      var dStr = (sr[2] instanceof Date) ? Utilities.formatDate(sr[2], tz, "dd/MM/yyyy") : String(sr[2] || "").trim();
+      toSync.push({
+        saleId: sId,
+        batchId: bId,
+        dateGiven: dStr,
+        timeGiven: String(sr[3] || "").trim(),
+        promoterName: String(sr[4] || "").trim(),
+        shopName: shop,
+        itemCode: String(sr[5] || "").trim(),
+        brand: brandByBatch[bId] || "",
+        productName: String(sr[6] || "").trim(),
+        rate: Number(sr[8]) || 0,
+        totalAmt: Number(sr[9]) || 0,
+        paymentMode: String(sr[10] || "Cash").trim(),
+        qtyGiven: q
+      });
+    }
+    if (toSync.length > 0) appendDealerPromoterStockRecords_(ss, toSync);
+  } catch (eBf) {
+    Logger.log("backfillExistingPromoterSalesToDealerStock_ warn: " + eBf.message);
+  }
+}
+
+function getDealerPromoterStockList(shopNameFilter) {
+  var ss = getActiveSpreadsheet();
+  var sheet = getOrCreateDealerPromoterStockSheet_(ss);
+  if (!sheet) return [];
+  backfillExistingPromoterSalesToDealerStock_(ss, sheet);
+
+  var tz = (typeof Session !== "undefined" && Session.getScriptTimeZone) ? Session.getScriptTimeZone() : "Asia/Kolkata";
+  var data = sheet.getDataRange().getValues();
+  var filterRaw = String(shopNameFilter || "").trim();
+  var filterCanon = filterRaw ? canonDealerStr_(filterRaw) : "";
+  var filterUpper = filterRaw.toUpperCase();
+  var nowMs = new Date().setHours(0, 0, 0, 0);
+
+  var records = [];
+  for (var i = 1; i < data.length; i++) {
+    var r = data[i];
+    var recId = String(r[0] || "").trim();
+    if (!recId) continue;
+    var sName = String(r[6] || "").trim();
+    if (filterRaw) {
+      var sCanon = canonDealerStr_(sName);
+      var sUpper = sName.toUpperCase();
+      if (sUpper !== filterUpper && sCanon !== filterCanon) continue;
+    }
+    var dObj = (r[3] instanceof Date) ? r[3] : extractDateSafe(r[3]);
+    var dStr = (r[3] instanceof Date) ? Utilities.formatDate(r[3], tz, "dd/MM/yyyy") : String(r[3] || "").trim();
+    var days = dObj ? Math.max(0, Math.round((nowMs - dObj.getTime()) / 86400000)) : 0;
+    var qtyGiven = Number(r[14]) || 0;
+    var qtySold = Number(r[15]) || 0;
+    var qtyInShop = Number(r[16]) || 0;
+    var status = String(r[20] || "IN SHOP").trim().toUpperCase();
+    records.push({
+      recordId: recId,
+      saleId: String(r[1] || "").trim(),
+      batchId: String(r[2] || "").trim(),
+      dateGiven: dStr,
+      timeGiven: String(r[4] || "").trim(),
+      promoterName: String(r[5] || "").trim(),
+      shopName: sName,
+      area: String(r[7] || "").trim(),
+      itemCode: String(r[8] || "").trim(),
+      brand: String(r[9] || "").trim(),
+      productName: String(r[10] || "").trim(),
+      rate: Number(r[11]) || 0,
+      totalAmt: Number(r[12]) || 0,
+      paymentMode: String(r[13] || "").trim(),
+      qtyGiven: qtyGiven,
+      qtySoldToCustomer: qtySold,
+      qtyInShop: qtyInShop,
+      lastCheckedBy: String(r[17] || "").trim(),
+      lastCheckDate: String(r[18] || "").trim(),
+      lastCheckGPS: String(r[19] || "").trim(),
+      status: status,
+      checkHistory: String(r[21] || "").trim(),
+      daysSinceGiven: days
+    });
+  }
+  records.reverse();
+  records.sort(function(a, b) {
+    var aOpen = a.qtyInShop > 0 ? 0 : 1;
+    var bOpen = b.qtyInShop > 0 ? 0 : 1;
+    if (aOpen !== bOpen) return aOpen - bOpen;
+    return b.daysSinceGiven - a.daysSinceGiven;
+  });
+  return records;
+}
+
+function getDealerPromoterStockForShop(shopName) {
+  var list = getDealerPromoterStockList(shopName);
+  return {
+    success: true,
+    shopName: String(shopName || "").trim(),
+    records: list
+  };
+}
+
+function updateDealerPromoterStockAudit_(payload) {
+  payload = payload || {};
+  var recId = String(payload.recordId || "").trim();
+  var newInShop = parseInt(payload.qtyInShop, 10);
+  if (!recId || isNaN(newInShop) || newInShop < 0) {
+    return { success: false, error: "Valid recordId & qtyInShop (>=0) required" };
+  }
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var ss = getActiveSpreadsheet();
+    var sheet = getOrCreateDealerPromoterStockSheet_(ss);
+    var tz = (typeof Session !== "undefined" && Session.getScriptTimeZone) ? Session.getScriptTimeZone() : "Asia/Kolkata";
+    var data = sheet.getDataRange().getValues();
+    var rowIdx = -1;
+    for (var i = 1; i < data.length; i++) {
+      if (String(data[i][0] || "").trim() === recId) {
+        rowIdx = i;
+        break;
+      }
+    }
+    if (rowIdx === -1) return { success: false, error: "Record not found: " + recId };
+    var row = data[rowIdx];
+    var qtyGiven = Number(row[14]) || 0;
+    if (newInShop > qtyGiven) {
+      return { success: false, error: "Shop me bacha qty (" + newInShop + "), diye hue qty (" + qtyGiven + ") se zyada nahi ho sakti!" };
+    }
+    var qtySoldToCust = qtyGiven - newInShop;
+    var status = (newInShop === 0) ? "ALL SOLD" : (qtySoldToCust > 0 ? "PARTIAL SOLD" : "IN SHOP");
+    var checker = String(payload.checkedBy || "Staff").trim();
+    var now = new Date();
+    var chkTime = Utilities.formatDate(now, tz, "dd/MM/yyyy hh:mm a");
+    var lat = String(payload.lat || "").trim();
+    var lng = String(payload.lng || "").trim();
+    var gps = (lat && lng) ? (lat + "," + lng) : String(payload.gps || "").trim();
+    var note = String(payload.notes || "").trim();
+    var entryNote = chkTime + ": Bacha " + newInShop + "/" + qtyGiven + " (" + qtySoldToCust + " Sold) by " + checker + (note ? (" [" + note + "]") : "");
+    var prevHist = String(row[21] || "").trim();
+    var nextHist = prevHist ? (entryNote + " | " + prevHist) : entryNote;
+
+    var sheetRowNum = rowIdx + 1;
+    sheet.getRange(sheetRowNum, 16).setValue(qtySoldToCust);
+    sheet.getRange(sheetRowNum, 17).setValue(newInShop);
+    sheet.getRange(sheetRowNum, 18).setValue(checker);
+    sheet.getRange(sheetRowNum, 19).setValue(chkTime);
+    sheet.getRange(sheetRowNum, 20).setValue(gps);
+    sheet.getRange(sheetRowNum, 21).setValue(status);
+    sheet.getRange(sheetRowNum, 22).setValue(nextHist);
+
+    if (lat && lng && checker) {
+      try { updateStaffLiveLocation(checker, parseFloat(lat), parseFloat(lng), 0, 15); } catch (eG) {}
+    }
+
+    return {
+      success: true,
+      recordId: recId,
+      qtyGiven: qtyGiven,
+      qtySoldToCustomer: qtySoldToCust,
+      qtyInShop: newInShop,
+      status: status,
+      lastCheckedBy: checker,
+      lastCheckDate: chkTime
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function saveDealerPromoterStockCheckFromVisit(recordId, qtyInShop, staffName, gpsCoords, notes) {
+  var parts = String(gpsCoords || "").split(",");
+  return updateDealerPromoterStockAudit_({
+    recordId: recordId,
+    qtyInShop: qtyInShop,
+    checkedBy: staffName,
+    lat: parts[0] ? parts[0].trim() : "",
+    lng: parts[1] ? parts[1].trim() : "",
+    gps: gpsCoords || "",
+    notes: notes || "Shop Visit Stock Check"
+  });
 }
