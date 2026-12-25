@@ -1128,7 +1128,7 @@ function getCEOStatsForRange(startTime, endTime, vData, allOrders) {
 function getCEOAllBuckets(forceFresh) {
   try {
     if (!forceFresh) {
-      var cachedCeoJson = cacheGetChunked("yash_ceo_buckets_cache_v4");
+      var cachedCeoJson = cacheGetChunked("yash_ceo_buckets_cache_v5");
       if (cachedCeoJson) {
         var parsedCeo = JSON.parse(cachedCeoJson);
         if (parsedCeo && parsedCeo.success && parsedCeo.buckets) {
@@ -1460,7 +1460,7 @@ function getCEOAllBuckets(forceFresh) {
     salesmanHisabList: salesmanHisabList
   };
   try {
-    cachePutChunked("yash_ceo_buckets_cache_v4", JSON.stringify(finalPayload), 90);
+    cachePutChunked("yash_ceo_buckets_cache_v5", JSON.stringify(finalPayload), 90);
   } catch(eCeoSave) {}
   return finalPayload;
 }
@@ -1536,13 +1536,46 @@ function getDealerGpsLookupMap() {
   return lookup;
 }
 
+function isOutstationVisitForPetrol_(areaStr, distFromHqMeters) {
+  var a = String(areaStr || "").trim().toUpperCase();
+  var outstationKeywords = [
+    "SUPA", "PARNER", "NIGHOJ", "RAHURI", "DEOLALI", "KANHOOR", "TAKLI", "DHAWALPURI",
+    "BHALAWA", "SHRIRAMPUR", "NEWASA", "NEVASA", "GHODEGAON", "SONAI", "PATHARDI",
+    "TISGAON", "ASHTI", "JAMKHED", "SHEVGAON", "KARJAT", "SHRIGONDA", "KOPARGAON",
+    "SANGAMNER", "AKOLE", "RAHATA", "SHIRDI", "MIRI", "TAKALI", "OUTSTATION", "VAMBORI",
+    "BELWANDI", "KADA", "LONI", "PRAVARA", "KHARDA", "RASHIN"
+  ];
+  for (var oi = 0; oi < outstationKeywords.length; oi++) {
+    if (a.indexOf(outstationKeywords[oi]) !== -1) return true;
+  }
+  var localKeywords = [
+    "SAWEDI", "SAVEDI", "BALIKASHRAM", "BHINGAR", "KEDGAON", "MARKETYARD", "MARKET YARD",
+    "KAPAD", "CHITALE", "MANGAL GATE", "MALIWADA", "WADIYA", "WAIDA", "MANIK", "ASHA",
+    "PACHPIR", "KINETIC", "MIDC", "DELHI GATE", "KOTLA", "CITY", "NAGAR", "PIPELINE",
+    "ZOPDI", "ZOPADI", "TARAKPUR", "BURUDGAON", "GULMOHAR", "STATION ROAD", "BOHARA",
+    "TOPKHANA", "PROFE"
+  ];
+  for (var li = 0; li < localKeywords.length; li++) {
+    if (a.indexOf(localKeywords[li]) !== -1) return false;
+  }
+  // Exact word match for "NAL" (Ahmednagar local beat)
+  if (/\bNAL\b/.test(a)) return false;
+  // Fallback via HQ GPS distance: > 12 KM one-way from HQ indicates Outstation
+  if (typeof distFromHqMeters === "number" && !isNaN(distFromHqMeters) && distFromHqMeters > 12000) {
+    return true;
+  }
+  return false;
+}
+
 function calculateDailyRouteDistance(dayVisits, dealerGpsLookup, kmRate) {
   dayVisits = dayVisits || [];
   kmRate = kmRate || 2.50;
   if (dayVisits.length === 0) {
     return {
       totalKm: 0,
+      petrolKm: 0,
       allowance: 0,
+      isOutstationDay: false,
       ratePerKm: kmRate,
       stopsCount: 0,
       waypoints: [],
@@ -1561,6 +1594,7 @@ function calculateDailyRouteDistance(dayVisits, dealerGpsLookup, kmRate) {
 
   var totalMeters = 0;
   var stopsCount = 0;
+  var isOutstationDay = false;
   var mapCoords = [HQ_COORDS.lat + "," + HQ_COORDS.lon];
 
   for (var i = 0; i < dayVisits.length; i++) {
@@ -1568,6 +1602,10 @@ function calculateDailyRouteDistance(dayVisits, dealerGpsLookup, kmRate) {
     var coords = parseLocationCoordsSafe(v.location);
     if (!coords && dealerGpsLookup && v.dealer) {
       coords = dealerGpsLookup[v.dealer.toUpperCase()];
+    }
+    var distFromHqM = coords ? calculateHaversineDistanceMeters(HQ_COORDS.lat, HQ_COORDS.lon, coords.lat, coords.lon) : 0;
+    if (isOutstationVisitForPetrol_(v.area, distFromHqM)) {
+      isOutstationDay = true;
     }
 
     var dealerLabel = v.dealer || "Store Visit " + (i + 1);
@@ -1633,12 +1671,15 @@ function calculateDailyRouteDistance(dayVisits, dealerGpsLookup, kmRate) {
   }
 
   var totalKm = Math.round((totalMeters / 1000) * 10) / 10;
-  var allowance = Math.round(totalKm * kmRate);
+  var petrolKm = isOutstationDay ? totalKm : 0;
+  var allowance = isOutstationDay ? Math.round(totalKm * kmRate) : 0;
   var mapsUrl = mapCoords.length > 1 ? ("https://www.google.com/maps/dir/" + mapCoords.slice(0, 10).join("/")) : "";
 
   return {
     totalKm: totalKm,
+    petrolKm: petrolKm,
     allowance: allowance,
+    isOutstationDay: isOutstationDay,
     ratePerKm: kmRate,
     stopsCount: stopsCount,
     waypoints: waypoints,
@@ -1867,6 +1908,8 @@ function getStaffDashboardData(staffName) {
     bObj.unvisitedOrdersList = computed.unvisitedOrdersList;
 
     var bucketTotalKm = 0;
+    var bucketOutstationKm = 0;
+    var bucketOutstationDays = 0;
     var bucketTotalAllowance = 0;
     var bucketActiveDays = 0;
     var bucketStops = 0;
@@ -1881,14 +1924,19 @@ function getStaffDashboardData(staffName) {
       if (bMatch.indexOf(bNameFinal) !== -1) {
         var dt = dEntry.travel;
         bucketTotalKm += dt.totalKm;
-        bucketTotalAllowance += dt.allowance;
+        if (dt.isOutstationDay) {
+          bucketOutstationKm += dt.totalKm;
+          bucketOutstationDays++;
+        }
+        bucketTotalAllowance += (dt.allowance || 0);
         bucketActiveDays++;
         bucketStops += dt.stopsCount;
         dailyBreakdownList.push({
           dateStr: dKey2,
           stopsCount: dt.stopsCount,
           totalKm: dt.totalKm,
-          allowance: dt.allowance,
+          allowance: dt.allowance || 0,
+          isOutstation: !!dt.isOutstationDay,
           dealers: dEntry.visits.map(function(v){ return v.dealer; }),
           mapsUrl: dt.mapsUrl
         });
@@ -1901,8 +1949,11 @@ function getStaffDashboardData(staffName) {
 
     bObj.travel = {
       totalKm: Math.round(bucketTotalKm * 10) / 10,
+      outstationKm: Math.round(bucketOutstationKm * 10) / 10,
+      outstationDays: bucketOutstationDays,
+      isLocalOnly: (bucketOutstationDays === 0),
       ratePerKm: rules.kmRate,
-      allowance: Math.round(bucketTotalKm * rules.kmRate),
+      allowance: Math.round(bucketTotalAllowance),
       daysCount: bucketActiveDays,
       avgKmPerDay: bucketActiveDays > 0 ? Math.round((bucketTotalKm / bucketActiveDays) * 10) / 10 : 0,
       stopsCount: bucketStops,
@@ -2340,8 +2391,12 @@ function generateWhatsAppEOD(staffName) {
   report += "• Last Punch: *" + lastVisitStr + "*" + nl;
   report += "• Avg Time/Store: *" + avgMinsPerStore + " mins*" + nl;
   report += "• Route Efficiency: *" + (avgMinsPerStore > 40 ? "Needs Improvement ⚠️" : "Optimal ✅") + "*" + nl;
-  var todayTravel = (dash && dash.today && dash.today.travel) ? dash.today.travel : { totalKm: 0, allowance: 0, ratePerKm: 2.5, stopsCount: 0 };
-  report += "• Field Travel: *" + (todayTravel.totalKm || 0) + " KM* (Petrol Allowance: *₹" + (todayTravel.allowance || 0) + "* @ ₹" + (todayTravel.ratePerKm || 2.5).toFixed(2) + "/km)*" + nl;
+  var todayTravel = (dash && dash.today && dash.today.travel) ? dash.today.travel : { totalKm: 0, allowance: 0, isLocalOnly: true, ratePerKm: 2.5, stopsCount: 0 };
+  if (todayTravel.allowance > 0) {
+    report += "• Field Travel: *" + (todayTravel.totalKm || 0) + " KM* (Outstation Petrol: *₹" + (todayTravel.allowance || 0) + "* @ ₹" + (todayTravel.ratePerKm || 2.5).toFixed(2) + "/km)" + nl;
+  } else {
+    report += "• Field Travel: *" + (todayTravel.totalKm || 0) + " KM* _(Local Travel — No Petrol Allowance)_" + nl;
+  }
   report += "• Route Stops: *" + (todayTravel.stopsCount || 0) + " Counters* (HQ Round Trip)*" + nl;
   report += nl;
   
@@ -3766,8 +3821,8 @@ function evaluateAndSyncDailyFieldAttendance(staffName, targetDate) {
         var dealerName = String(opData[i][5] || "").trim();
         var areaName = String(opData[i][4] || "").trim().toUpperCase();
         
-        // Outstation detection: Areas outside Nagar / City / Savedi
-        if (areaName && !areaName.includes("CITY") && !areaName.includes("NAGAR") && !areaName.includes("SAVEDI") && !areaName.includes("KOTLA")) {
+        // Outstation detection via shared city vs outstation classifier
+        if (isOutstationVisitForPetrol_(areaName, 0)) {
           isOutstation = true;
         }
         
@@ -4849,7 +4904,7 @@ function computeStaffTravelForVisits_(visitsList, dealerGpsLookup, kmRate) {
   var visits = visitsList || [];
   var rate = kmRate || 2.50;
   if (visits.length === 0) {
-    return { totalKm: 0, allowance: 0, daysCount: 0, ratePerKm: rate };
+    return { totalKm: 0, outstationKm: 0, outstationDays: 0, isLocalOnly: true, allowance: 0, daysCount: 0, ratePerKm: rate };
   }
   var byDate = {};
   var dateKeys = [];
@@ -4863,14 +4918,26 @@ function computeStaffTravelForVisits_(visitsList, dealerGpsLookup, kmRate) {
     byDate[dStr].push(visits[i]);
   }
   var totalKm = 0;
+  var outstationKm = 0;
+  var outstationDays = 0;
+  var totalAllowance = 0;
   for (var j = 0; j < dateKeys.length; j++) {
     var dt = calculateDailyRouteDistance(byDate[dateKeys[j]], dealerGpsLookup, rate);
     totalKm += (dt.totalKm || 0);
+    if (dt.isOutstationDay) {
+      outstationKm += (dt.totalKm || 0);
+      outstationDays++;
+    }
+    totalAllowance += (dt.allowance || 0);
   }
   totalKm = Math.round(totalKm * 10) / 10;
+  outstationKm = Math.round(outstationKm * 10) / 10;
   return {
     totalKm: totalKm,
-    allowance: Math.round(totalKm * rate),
+    outstationKm: outstationKm,
+    outstationDays: outstationDays,
+    isLocalOnly: (outstationDays === 0),
+    allowance: Math.round(totalAllowance),
     daysCount: dateKeys.length,
     ratePerKm: rate
   };
@@ -4913,8 +4980,11 @@ function buildSalesmanTargetAndHisabItem_(profile, monthBucket, quarterBucket, m
 
   var kmRate = (monthTravelObj && monthTravelObj.ratePerKm) ? monthTravelObj.ratePerKm : ((rules && rules.kmRate) || 2.50);
   var totalKm = Number(((monthTravelObj && monthTravelObj.totalKm) || 0).toFixed(1));
+  var outstationKm = Number(((monthTravelObj && monthTravelObj.outstationKm) || 0).toFixed(1));
+  var outstationDays = (monthTravelObj && monthTravelObj.outstationDays) || 0;
+  var isLocalOnly = (monthTravelObj && monthTravelObj.isLocalOnly !== undefined) ? Boolean(monthTravelObj.isLocalOnly) : (outstationDays === 0);
   var activeDays = (monthTravelObj && monthTravelObj.daysCount) || 0;
-  var petrolAllowance = Math.round((monthTravelObj && monthTravelObj.allowance !== undefined) ? monthTravelObj.allowance : (totalKm * kmRate));
+  var petrolAllowance = Math.round((monthTravelObj && monthTravelObj.allowance !== undefined) ? monthTravelObj.allowance : 0);
 
   var grossIncentive = sixPillarsObj ? Math.round(sixPillarsObj.grossIncentive || 0) : 0;
   var netIncentive = sixPillarsObj ? Math.round(sixPillarsObj.netIncentive || 0) : 0;
@@ -4950,6 +5020,9 @@ function buildSalesmanTargetAndHisabItem_(profile, monthBucket, quarterBucket, m
     quarterVisits: quarterVisits,
     kmRate: kmRate,
     totalKm: totalKm,
+    outstationKm: outstationKm,
+    outstationDays: outstationDays,
+    isLocalOnly: isLocalOnly,
     activeDays: activeDays,
     petrolAllowance: petrolAllowance,
     grossIncentive: grossIncentive,
