@@ -634,6 +634,22 @@ function cacheGetChunked(key) {
   }
 }
 
+function cacheClearChunked(key) {
+  try {
+    var cache = CacheService.getScriptCache();
+    var countStr = cache.get(key + "_count");
+    var keys = [key + "_count"];
+    var count = parseInt(countStr || "10", 10);
+    if (isNaN(count) || count < 10) count = 10;
+    for (var i = 0; i < count; i++) {
+      keys.push(key + "_" + i);
+    }
+    cache.removeAll(keys);
+  } catch(eCacheClear) {
+    Logger.log("cacheClearChunked error: " + eCacheClear.message);
+  }
+}
+
 function getCachedExternalOrders() {
   try {
     var cached = cacheGetChunked("yash_cached_orders_v117");
@@ -2410,7 +2426,7 @@ function generateWhatsAppEOD(staffName) {
   report += nl;
   
   report += "*💰 4. GAMIFICATION & INCENTIVE*" + nl;
-  report += "• Today's Incentive: *₹ " + Math.round(todayIncentive).toLocaleString('en-IN') + "*" + nl;
+  report += "• Today's Incentive: *�� " + Math.round(todayIncentive).toLocaleString('en-IN') + "*" + nl;
   report += "• Money Left on Table: *~₹ " + Math.round(moneyLeftOnTable).toLocaleString('en-IN') + "* _(Lost due to zero-sale visits)_" + nl;
   report += "• Daily Office Rank: *" + (myRank > 0 ? "#" + myRank : "-") + "* 🏆" + nl;
   report += nl;
@@ -3372,8 +3388,9 @@ function lockDealerGPS(dealerName, area, lat, lng, staffName) {
     var updated = false;
     
     dealerName = String(dealerName).trim();
+    var targetKey = normalizeDealerKey_(dealerName);
     for (var i = 1; i < data.length; i++) {
-      if (String(data[i][0]).trim().toUpperCase() === dealerName.toUpperCase()) {
+      if (String(data[i][0]).trim().toUpperCase() === dealerName.toUpperCase() || (targetKey && normalizeDealerKey_(data[i][0]) === targetKey)) {
         sheet.getRange(i + 1, 3, 1, 9).setValues([[
           gpsStr,
           lat,
@@ -3386,7 +3403,6 @@ function lockDealerGPS(dealerName, area, lat, lng, staffName) {
           "Locked"
         ]]);
         updated = true;
-        break;
       }
     }
     
@@ -3412,14 +3428,14 @@ function lockDealerGPS(dealerName, area, lat, lng, staffName) {
       if (dMaster) {
         var mData = dMaster.getDataRange().getValues();
         for (var m = 1; m < mData.length; m++) {
-          if (String(mData[m][1]).trim().toUpperCase() === dealerName.toUpperCase()) {
+          if (String(mData[m][1]).trim().toUpperCase() === dealerName.toUpperCase() || (targetKey && normalizeDealerKey_(mData[m][1]) === targetKey)) {
             dMaster.getRange(m + 1, 8).setValue(gpsStr);
-            break;
           }
         }
       }
     } catch(errM) {}
     
+    cacheClearChunked("yash_all_dealers_cache_v1");
     return {
       success: true,
       message: "Dealer '" + dealerName + "' location locked successfully at (" + lat.toFixed(5) + ", " + lng.toFixed(5) + ") in 'Dealer Location GPS' sheet!",
@@ -3687,6 +3703,16 @@ function doPost(e) {
     }
 
     var action = payload.action;
+    if (action === "updateDealerGPS") {
+      var gpsRes = lockDealerGPS(
+        payload.dealerName,
+        payload.area || "",
+        payload.lat,
+        payload.lng,
+        payload.staffName || "Admin"
+      );
+      return ContentService.createTextOutput(JSON.stringify(gpsRes)).setMimeType(ContentService.MimeType.JSON);
+    }
     if (action === "getPromoterProducts" || action === "getPromoterShops" || action === "getPromoterDashboard" || action === "issuePromoterStock" || action === "recordPromoterSale" || action === "recordPromoterCartSale" || action === "closePromoterBatch" || action === "getDealerPromoterStock" || action === "updateDealerPromoterStockAudit") {
       var promRes = handlePromoterApiAction_(action, payload);
       return ContentService.createTextOutput(JSON.stringify(promRes)).setMimeType(ContentService.MimeType.JSON);
