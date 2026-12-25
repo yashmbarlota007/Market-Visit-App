@@ -2409,7 +2409,11 @@ function renderStaffTargetHisab(h) {
   var elPet = document.getElementById('staffHisabPetrolVal');
   if (elPet) elPet.innerText = fmt(h.petrolAllowance);
   var elKmSub = document.getElementById('staffHisabKmSub');
-  if (elKmSub) elKmSub.innerText = (h.totalKm || 0).toFixed(1) + ' km @ ₹' + Number(h.kmRate || 2.5).toFixed(2);
+  if (elKmSub) {
+    elKmSub.innerText = (h.isLocalOnly && !(h.petrolAllowance > 0))
+      ? ((h.totalKm || 0).toFixed(1) + ' km (Local — No Petrol)')
+      : ((h.outstationKm || h.totalKm || 0).toFixed(1) + ' km @ ₹' + Number(h.kmRate || 2.5).toFixed(2));
+  }
   var elInc = document.getElementById('staffHisabIncVal');
   if (elInc) elInc.innerText = fmt(h.netIncentive);
   var elGross = document.getElementById('staffHisabGrossSub');
@@ -2672,7 +2676,11 @@ function renderKpiMetricsInner_(periodKey) {
 
   if (elTravelAllowance) elTravelAllowance.innerText = '₹' + (travel.allowance || 0).toLocaleString('en-IN');
   if (elTravelKm) elTravelKm.innerText = (travel.totalKm || 0).toFixed(1) + ' KM';
-  if (elTravelRate) elTravelRate.innerText = '@ ₹' + (travel.ratePerKm || 2.5).toFixed(2) + ' / KM';
+  if (elTravelRate) {
+    elTravelRate.innerText = (travel.isLocalOnly && !(travel.allowance > 0))
+      ? 'Local Travel (No Petrol)'
+      : ('@ ₹' + (travel.ratePerKm || 2.5).toFixed(2) + ' / KM');
+  }
   if (elTravelSub) {
     if (periodKey === 'today' || periodKey === 'yesterday') {
       elTravelSub.innerHTML = (travel.stopsCount ? (travel.stopsCount + ' stops • HQ Round Trip') : '0 stops tracked') + ' <i class="bi bi-chevron-right"></i>';
@@ -2855,7 +2863,11 @@ function openTravelBreakdownModal() {
   if (distEl) distEl.innerText = (travel.totalKm || 0).toFixed(1) + ' KM';
 
   var rateEl = document.getElementById('travelModalRate');
-  if (rateEl) rateEl.innerText = '₹' + (travel.ratePerKm || 2.5).toFixed(2) + ' / KM';
+  if (rateEl) {
+    rateEl.innerText = (travel.isLocalOnly && !(travel.allowance > 0))
+      ? 'Local (₹0 Petrol)'
+      : ('₹' + (travel.ratePerKm || 2.5).toFixed(2) + ' / KM');
+  }
 
   var allwEl = document.getElementById('travelModalAllowance');
   if (allwEl) allwEl.innerText = '₹' + (travel.allowance || 0).toLocaleString('en-IN');
@@ -2926,10 +2938,11 @@ function openTravelBreakdownModal() {
       for (var b = 0; b < breakdown.length; b++) {
         var dayRow = breakdown[b];
         html += '<tr>';
-        html += '  <td class="fw-bold"><i class="bi bi-calendar-event text-primary me-1"></i> ' + dayRow.dateStr + '</td>';
+        var zoneBadge = dayRow.isOutstation === false ? ' <span class="badge bg-secondary-subtle text-dark" style="font-size:9px;">Local</span>' : (dayRow.isOutstation === true ? ' <span class="badge bg-info-subtle text-primary" style="font-size:9px;">Out</span>' : '');
+        html += '  <td class="fw-bold"><i class="bi bi-calendar-event text-primary me-1"></i> ' + dayRow.dateStr + zoneBadge + '</td>';
         html += '  <td class="text-center"><span class="badge bg-light text-dark border">' + dayRow.stopsCount + ' stops</span></td>';
         html += '  <td class="text-end fw-semibold text-primary">' + dayRow.totalKm.toFixed(1) + ' KM</td>';
-        html += '  <td class="text-end fw-bold text-success">₹' + dayRow.allowance.toLocaleString('en-IN') + '</td>';
+        html += '  <td class="text-end fw-bold ' + (dayRow.allowance > 0 ? 'text-success' : 'text-muted') + '">' + (dayRow.allowance > 0 ? ('₹' + dayRow.allowance.toLocaleString('en-IN')) : '₹0 (Local)') + '</td>';
         html += '</tr>';
       }
       html += '</tbody>';
@@ -5418,7 +5431,7 @@ function renderCeoSalesmanHisab(res) {
               '<div class="fw-bold text-white">' + fmt(h.basicSalary) + '</div>' +
             '</div>' +
             '<div class="col-6 col-sm-3">' +
-              '<div class="text-white-50" style="font-size:9.5px;">Petrol (' + Number(h.totalKm || 0).toFixed(1) + ' km)</div>' +
+              '<div class="text-white-50" style="font-size:9.5px;">Petrol (' + ((h.isLocalOnly && !(h.petrolAllowance > 0)) ? 'Local' : (Number(h.outstationKm || h.totalKm || 0).toFixed(1) + ' km')) + ')</div>' +
               '<div class="fw-bold text-info">' + fmt(h.petrolAllowance) + '</div>' +
             '</div>' +
             '<div class="col-6 col-sm-3">' +
@@ -5475,7 +5488,7 @@ function openStaffHisabDetailModal(staffName) {
     '<h6 class="fw-bold text-dark mb-2"><i class="bi bi-receipt-cutoff text-success"></i> Monthly Hisab Breakdown</h6>' +
     '<table class="table table-sm table-bordered mb-3" style="font-size:12px;">' +
       '<tbody>' +
-        '<tr><td>1. Petrol / Travel (' + Number(h.totalKm || 0).toFixed(1) + ' km @ ₹' + Number(h.kmRate || 2.5).toFixed(2) + '/km, ' + (h.activeDays || 0) + ' days)</td><td class="text-end fw-bold">' + fmt(h.petrolAllowance) + '</td></tr>' +
+        '<tr><td>1. Petrol / Travel (' + ((h.isLocalOnly && !(h.petrolAllowance > 0)) ? (Number(h.totalKm || 0).toFixed(1) + ' km Local City — No Petrol Allowance') : (Number(h.outstationKm || h.totalKm || 0).toFixed(1) + ' km Outstation @ ₹' + Number(h.kmRate || 2.5).toFixed(2) + '/km, ' + (h.outstationDays || h.activeDays || 0) + ' days')) + ')</td><td class="text-end fw-bold">' + fmt(h.petrolAllowance) + '</td></tr>' +
         '<tr><td>2. 6-Pillar Incentive (Gross Earned)</td><td class="text-end fw-bold">' + fmt(h.grossIncentive) + '</td></tr>' +
         '<tr><td>3. Attendance Penalty Check (' + (h.halfDaysCount || 0) + ' / 4 Half-Days)</td><td class="text-end fw-bold ' + (h.isDisqualified ? 'text-danger' : 'text-success') + '">' + (h.isDisqualified ? 'Cancelled (>4 Half-Days)' : 'Active ✅') + '</td></tr>' +
         '<tr><td>4. Net 6-Pillar Incentive Payable</td><td class="text-end fw-bold text-primary">' + fmt(h.netIncentive) + '</td></tr>' +
