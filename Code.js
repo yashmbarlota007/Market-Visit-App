@@ -50,6 +50,32 @@ function doGet(e) {
       return ContentService.createTextOutput(JSON.stringify({ success: false, error: eRadar.message })).setMimeType(ContentService.MimeType.JSON);
     }
   }
+  if (e && e.parameter && e.parameter.testDrive) {
+    try {
+      var primaryError = null;
+      try {
+        var pf = DriveApp.getFolderById(DRIVE_FOLDER_ID);
+        if (pf && pf.isTrashed && pf.isTrashed()) primaryError = "Primary folder is trashed";
+      } catch(ePrim) {
+        primaryError = ePrim.message;
+      }
+      var activeFolder = getOrCreateDriveUploadFolder_();
+      var testBlob = Utilities.newBlob(Utilities.base64Decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="), "image/png", "HealthCheck_" + Date.now() + ".png");
+      var testFile = activeFolder.createFile(testBlob);
+      var testUrl = testFile.getUrl();
+      try { testFile.setTrashed(true); } catch(eTrash) {}
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        primaryFolderId: DRIVE_FOLDER_ID,
+        primaryError: primaryError,
+        activeFolderId: activeFolder.getId(),
+        activeFolderName: activeFolder.getName(),
+        uploadTestUrl: testUrl
+      })).setMimeType(ContentService.MimeType.JSON);
+    } catch(eTD) {
+      return ContentService.createTextOutput(JSON.stringify({ success: false, error: eTD.message })).setMimeType(ContentService.MimeType.JSON);
+    }
+  }
   
     if (e && e.parameter && e.parameter.testCeo) {
     try {
@@ -213,7 +239,7 @@ function doGet(e) {
 
 function testDriveUpload() {
   try {
-    var folder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
+    var folder = getOrCreateDriveUploadFolder_();
     folder.createFile("TestFile.txt", "Agar ye file folder me ban gayi, toh Drive bilkul theek hai!");
     Logger.log("✅ SUCCESS! Folder me file ban gayi. Permissions aur Folder ID dono sahi hain.");
   } catch (e) {
@@ -2548,14 +2574,79 @@ function getDealerDetails(dealerName) {
   return { billPending: 0, cashPending: 0, gps: "" };
 }
 
+function getOrCreateDriveUploadFolder_() {
+  var props = null;
+  try { props = PropertiesService.getScriptProperties(); } catch(eP) {}
+
+  if (DRIVE_FOLDER_ID) {
+    try {
+      var primaryFolder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
+      if (primaryFolder && (!primaryFolder.isTrashed || !primaryFolder.isTrashed())) {
+        return primaryFolder;
+      }
+    } catch(ePrim) {
+      Logger.log("Primary DRIVE_FOLDER_ID inaccessible (" + DRIVE_FOLDER_ID + "): " + ePrim.message);
+    }
+  }
+
+  if (props) {
+    try {
+      var savedId = props.getProperty("YASH_FALLBACK_DRIVE_FOLDER_ID");
+      if (savedId) {
+        var savedFolder = DriveApp.getFolderById(savedId);
+        if (savedFolder && (!savedFolder.isTrashed || !savedFolder.isTrashed())) {
+          return savedFolder;
+        }
+      }
+    } catch(eSaved) {
+      try { props.deleteProperty("YASH_FALLBACK_DRIVE_FOLDER_ID"); } catch(eDel) {}
+    }
+  }
+
+  var fallbackName = "Yash Market Visit Photos";
+  try {
+    var it = DriveApp.getFoldersByName(fallbackName);
+    while (it.hasNext()) {
+      var cand = it.next();
+      if (cand && (!cand.isTrashed || !cand.isTrashed())) {
+        if (props) {
+          try { props.setProperty("YASH_FALLBACK_DRIVE_FOLDER_ID", cand.getId()); } catch(eSv1) {}
+        }
+        return cand;
+      }
+    }
+  } catch(eFind) {}
+
+  var created = DriveApp.getRootFolder().createFolder(fallbackName);
+  if (props && created) {
+    try { props.setProperty("YASH_FALLBACK_DRIVE_FOLDER_ID", created.getId()); } catch(eSv2) {}
+  }
+  return created;
+}
+
 function uploadFileToDrive(base64Data, fileName) {
   try {
-    var folder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
-    var splitBase = base64Data.split(',');
-    var type = splitBase[0].split(';')[0].replace('data:', '');
-    var byteCharacters = Utilities.base64Decode(splitBase[1]);
-    var blob = Utilities.newBlob(byteCharacters, type, fileName);
-    var file = folder.createFile(blob);
+    var raw = String(base64Data || "");
+    var type = "image/jpeg";
+    var payloadB64 = raw;
+    if (raw.indexOf(",") !== -1) {
+      var splitBase = raw.split(',');
+      type = splitBase[0].split(';')[0].replace('data:', '') || "image/jpeg";
+      payloadB64 = splitBase[1] || "";
+    }
+    var byteCharacters = Utilities.base64Decode(payloadB64);
+    var blob = Utilities.newBlob(byteCharacters, type, fileName || ("Selfie_" + Date.now() + ".jpg"));
+    var file = null;
+    try {
+      var folder = getOrCreateDriveUploadFolder_();
+      file = folder.createFile(blob);
+    } catch (eFolder) {
+      Logger.log("Folder upload fallback to Drive root: " + eFolder.message);
+      file = DriveApp.createFile(blob);
+    }
+    try {
+      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    } catch (eShare) {}
     return file.getUrl();
   } catch (e) { 
     throw new Error("SYSTEM ERROR: " + e.message); 
@@ -3127,7 +3218,7 @@ function generateMorningBriefing(areaName) {
   try {
     var blob = Utilities.newBlob(pdfHtml, MimeType.HTML).getAs(MimeType.PDF);
     blob.setName("Outstanding_" + areaClean.replace(/\s+/g, '_') + "_" + Utilities.formatDate(now, Session.getScriptTimeZone(), "dd-MMM").toUpperCase() + ".pdf");
-    var folder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
+    var folder = getOrCreateDriveUploadFolder_();
     var newFile = folder.createFile(blob);
     newFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
     pdfUrl = newFile.getUrl();
