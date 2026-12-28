@@ -3713,7 +3713,7 @@ function doPost(e) {
       );
       return ContentService.createTextOutput(JSON.stringify(gpsRes)).setMimeType(ContentService.MimeType.JSON);
     }
-    if (action === "getPromoterProducts" || action === "getPromoterShops" || action === "getPromoterDashboard" || action === "issuePromoterStock" || action === "recordPromoterSale" || action === "recordPromoterCartSale" || action === "closePromoterBatch" || action === "getDealerPromoterStock" || action === "updateDealerPromoterStockAudit") {
+    if (action === "verifyPromoterByPhone" || action === "getPromoterProducts" || action === "getPromoterShops" || action === "getPromoterDashboard" || action === "issuePromoterStock" || action === "recordPromoterSale" || action === "recordPromoterCartSale" || action === "closePromoterBatch" || action === "getDealerPromoterStock" || action === "updateDealerPromoterStockAudit") {
       var promRes = handlePromoterApiAction_(action, payload);
       return ContentService.createTextOutput(JSON.stringify(promRes)).setMimeType(ContentService.MimeType.JSON);
     }
