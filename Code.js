@@ -5253,6 +5253,64 @@ function handlePromoterApiAction_(action, payload) {
   var ss = getActiveSpreadsheet();
   var tz = (typeof Session !== "undefined" && Session.getScriptTimeZone) ? Session.getScriptTimeZone() : "Asia/Kolkata";
 
+  if (action === "verifyPromoterByPhone") {
+    var targetP = String(payload.phone || "").replace(/\D/g, "").slice(-10);
+    if (targetP.length !== 10) return { success: false, message: "Invalid phone number." };
+    var ssIdsToTry = [null, "1ZpvENHxTp_4_QEfc0IUzU5RJL-ZiwxmfxZNM178U7AA", "1np1XfpYjqXcbbNwT7_Q3XzmxxGrcYKacXQV04p1ilYw"];
+    var shNames = ["Staff Master", "Staff_Master", "staff master", "Staff"];
+    for (var sI = 0; sI < ssIdsToTry.length; sI++) {
+      var targetSs = null;
+      try { targetSs = ssIdsToTry[sI] ? SpreadsheetApp.openById(ssIdsToTry[sI]) : ss; } catch(eS) { targetSs = null; }
+      if (!targetSs) continue;
+      for (var nI = 0; nI < shNames.length; nI++) {
+        var sh = targetSs.getSheetByName(shNames[nI]);
+        if (!sh || sh.getLastRow() <= 1) continue;
+        var rows = sh.getDataRange().getValues();
+        var hdrs = rows[0] || [];
+        var idC = 0, nameC = 1, roleC = 5, shopC = -1, pCols = [];
+        for (var hc = 0; hc < hdrs.length; hc++) {
+          var hNorm = String(hdrs[hc] || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+          if (hNorm === "employeeid" || hNorm === "empid") idC = hc;
+          else if (hNorm === "name" || hNorm === "staffname" || hNorm === "employeename") nameC = hc;
+          else if (hNorm === "role" || hNorm === "designation") roleC = hc;
+          else if (hNorm.indexOf("phone") > -1 || hNorm.indexOf("mobile") > -1 || hNorm.indexOf("contact") > -1 || hNorm.indexOf("whatsapp") > -1) pCols.push(hc);
+          else if (shopC === -1 && (hNorm === "assignedshop" || hNorm === "shopname" || hNorm === "shop" || hNorm === "dealername" || hNorm === "areas")) shopC = hc;
+        }
+        for (var rr = 1; rr < rows.length; rr++) {
+          var row = rows[rr];
+          var rRole = String(row[roleC] || "").trim();
+          if (rRole.toLowerCase().indexOf("promot") === -1) continue;
+          var hit = false;
+          for (var pc = 0; pc < pCols.length; pc++) {
+            if (String(row[pCols[pc]] || "").replace(/\D/g, "").slice(-10) === targetP) { hit = true; break; }
+          }
+          if (!hit) {
+            for (var cc = 0; cc < row.length; cc++) {
+              var dg = String(row[cc] || "").trim().replace(/\D/g, "");
+              if (dg.length >= 10 && dg.length <= 12 && dg.slice(-10) === targetP) { hit = true; break; }
+            }
+          }
+          if (hit) {
+            var pName = String(row[nameC] || "Promoter").trim();
+            var aShop = (shopC > -1 && row[shopC]) ? String(row[shopC]).trim() : "";
+            return {
+              success: true,
+              isPromoter: true,
+              role: "promoter",
+              staffRole: rRole,
+              empId: String(row[idC] || "").trim(),
+              promoterName: pName,
+              assignedShop: aShop,
+              shopName: aShop || pName,
+              phone: targetP
+            };
+          }
+        }
+      }
+    }
+    return { success: false, message: "Promoter mobile number not found in Staff Master." };
+  }
+
   if (action === "getPromoterProducts") {
     return { success: true, products: fetchPromoterProductsList_() };
   }
