@@ -5256,7 +5256,7 @@ function handlePromoterApiAction_(action, payload) {
   if (action === "verifyPromoterByPhone") {
     var targetP = String(payload.phone || "").replace(/\D/g, "").slice(-10);
     if (targetP.length !== 10) return { success: false, message: "Invalid phone number." };
-    var ssIdsToTry = [null, "1ZpvENHxTp_4_QEfc0IUzU5RJL-ZiwxmfxZNM178U7AA", "1np1XfpYjqXcbbNwT7_Q3XzmxxGrcYKacXQV04p1ilYw"];
+    var ssIdsToTry = [null, "1ZpvENHxTp_4_QEfc0IUzU5RJL-ZiwxmfxZNM178U7AA"];
     var shNames = ["Staff Master", "Staff_Master", "staff master", "Staff"];
     for (var sI = 0; sI < ssIdsToTry.length; sI++) {
       var targetSs = null;
