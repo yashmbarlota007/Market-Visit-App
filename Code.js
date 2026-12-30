@@ -5198,7 +5198,7 @@ function getOrCreatePromoterSaleLogsSheet_(ss) {
 
 function fetchPromoterProductsList_() {
   try {
-    var cached = cacheGetChunked("yash_promoter_products_v3");
+    var cached = cacheGetChunked("yash_promoter_products_v4");
     if (cached) {
       var parsed = JSON.parse(cached);
       if (parsed && Array.isArray(parsed) && parsed.length > 0) return parsed;
@@ -5231,22 +5231,24 @@ function fetchPromoterProductsList_() {
         var name = String(row["Product Name"] || row["ProductName"] || row["Model"] || "").trim();
         if (!name) continue;
         var stockQty = parseInt(String(row["Stock"] || "0").replace(/[^0-9.-]/g, ''), 10) || 0;
-        if (stockQty <= 0) continue;
         var mrp = parseFloat(String(row["MRP"] || "0").replace(/[^0-9.]/g, '')) || 0;
-        var dealerRate = parseFloat(String(row["DealerPrice"] || row["Dealer Price"] || row["Rate"] || mrp || "0").replace(/[^0-9.]/g, '')) || mrp;
+        var mop = parseFloat(String(row["MOP"] || row["mop"] || "0").replace(/[^0-9.]/g, '')) || 0;
+        var dealerRate = parseFloat(String(row["DealerPrice"] || row["Dealer Price"] || row["Rate"] || "0").replace(/[^0-9.]/g, '')) || 0;
+        var resolvedRate = dealerRate > 0 ? dealerRate : (mop > 0 ? mop : mrp);
         products.push({
           code: String(row["ItemCode"] || row["Code"] || "").trim(),
-          brand: String(row["Brand"] || "").trim(),
+          brand: String(row["Brand"] || "").trim() || "Other",
           name: name,
-          category: String(row["Category"] || "").trim(),
+          category: String(row["Category"] || row["Type"] || "").trim(),
           stock: stockQty,
           mrp: mrp,
-          rate: dealerRate,
+          mop: mop,
+          rate: resolvedRate,
           imageUrl: String(row["ImageURL"] || "").trim()
         });
       }
       if (products.length > 0) {
-        cachePutChunked("yash_promoter_products_v3", JSON.stringify(products), 300);
+        cachePutChunked("yash_promoter_products_v4", JSON.stringify(products), 300);
       }
     }
   } catch (eFetch) {
